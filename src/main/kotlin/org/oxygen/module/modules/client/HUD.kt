@@ -5,6 +5,7 @@ import org.oxygen.event.events.RenderGuiEvent
 import org.oxygen.gui.hud.HudManager
 import org.oxygen.gui.hud.LogoHudElement
 import org.oxygen.gui.hud.ModListHudElement
+import org.oxygen.gui.hud.NativeStatusHud
 import org.oxygen.gui.hud.PotionHudElement
 import org.oxygen.gui.hud.ScaffoldBlocksHudElement
 import org.oxygen.module.Category
@@ -55,6 +56,8 @@ class HUD: Module() {
 
     val array by setting(BooleanValue("ModList", true))
     val watermark by setting(BooleanValue("Watermark", true))
+    val potionStatus by setting(BooleanValue("PotionStatus", true))
+    val statusHud by setting(BooleanValue("StatusHud", true))
 
     init {
         syncBlurEngine()
@@ -91,6 +94,7 @@ class HUD: Module() {
     private fun onEvent(event: RenderGuiEvent) {
         if (!this.mc.gameSettings.showDebugInfo) {
             HudManager.render(event.sr)
+            NativeStatusHud.render(event.sr, this)
         }
     }
 }

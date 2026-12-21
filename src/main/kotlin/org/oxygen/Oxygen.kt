@@ -2,6 +2,8 @@ package org.oxygen
 
 import org.oxygen.command.CommandManager
 import org.oxygen.event.EventManager
+import org.oxygen.gui.hud.NativeStatusHud
+import net.minecraftforge.common.MinecraftForge
 import org.oxygen.managers.AccountManager
 import org.oxygen.managers.ConfigManager
 import org.oxygen.managers.FileManager
@@ -72,6 +74,7 @@ object Oxygen {
     private fun registerEvent() {
         EventManager.register(RotationManager)
         EventManager.register(ServerUtils)
+        MinecraftForge.EVENT_BUS.register(NativeStatusHud)
     }
 
     private fun getHitokoto(): String {

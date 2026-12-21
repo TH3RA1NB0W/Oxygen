@@ -23,29 +23,29 @@ open class Module : SettingHost, MinecraftContext {
         subModeList: Array<SubMode>,
         modeName: String = "Mode"
     ) {
-        require(subModeList.isNotEmpty()) { "SubModes: ${name} 未提供子模式" }
-        require(modeName.isNotBlank()) { "SubModes: ${name} 的模式设置名称不能为空" }
+        require(subModeList.isNotEmpty()) { "SubModes: $name 未提供子模式" }
+        require(modeName.isNotBlank()) { "SubModes: $name 的模式设置名称不能为空" }
         val modeKey = modeName.lowercase()
         require(settings.none { it.name.equals(modeName, ignoreCase = true) }) {
-            "SubModes: ${name} 已存在名为 $modeName 的设置"
+            "SubModes: $name 已存在名为 $modeName 的设置"
         }
 
         val duplicateModes = subModeList
             .groupBy { it.name.lowercase() }
             .filterValues { it.size > 1 }
             .keys
-        require(duplicateModes.isEmpty()) { "SubModes: ${name} 子模式名称重复: $duplicateModes" }
+        require(duplicateModes.isEmpty()) { "SubModes: $name 子模式名称重复: $duplicateModes" }
 
         val usedSettingNames = HashSet<String>()
         settings.forEach { usedSettingNames.add(it.name.lowercase()) }
         usedSettingNames.add(modeKey)
         for (sub in subModeList) {
-            require(sub.module == null) { "SubModes: ${name} 的 ${sub.name} 已绑定到其它模块" }
+            require(sub.module == null) { "SubModes: $name 的 ${sub.name} 已绑定到其它模块" }
             for (subSetting in sub.settings) {
                 val key = subSetting.name.lowercase()
                 require(key != modeKey) { "SubModes: ${name}.${sub.name} 不能声明名为 $modeName 的设置" }
                 require(usedSettingNames.add(key)) {
-                    "SubModes: ${name} 的设置名称重复: ${subSetting.name}（${sub.name}）"
+                    "SubModes: $name 的设置名称重复: ${subSetting.name}（${sub.name}）"
                 }
             }
         }
@@ -62,9 +62,9 @@ open class Module : SettingHost, MinecraftContext {
         for (sub in subModeList) {
             sub.module = this
             for (subSetting in sub.settings) {
-                subSetting.addVisibility(Setting.Visibility {
+                subSetting.addVisibility {
                     modeValue.value.equals(sub.name, ignoreCase = true)
-                })
+                }
                 addSetting(subSetting)
             }
         }

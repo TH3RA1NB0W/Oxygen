@@ -19,18 +19,22 @@ import org.oxygen.utils.other.ServerUtils
 import org.oxygen.utils.rotation.Rotation
 import org.oxygen.utils.rotation.RotationManager
 import org.oxygen.utils.rotation.RotationPriority
+import org.oxygen.utils.rotation.RotationUtils
 import org.oxygen.utils.timer.DelayTimer
 import net.minecraft.block.BlockChest
 import net.minecraft.block.BlockEnderChest
 import net.minecraft.client.gui.inventory.GuiChest
+import net.minecraft.entity.item.EntityArmorStand
 import net.minecraft.inventory.ContainerChest
 import net.minecraft.tileentity.TileEntityChest
 import net.minecraft.tileentity.TileEntityEnderChest
+import net.minecraft.util.AxisAlignedBB
 import net.minecraft.util.BlockPos
 import net.minecraft.util.EnumFacing
 import net.minecraft.util.MathHelper
 import net.minecraft.util.MovingObjectPosition
 import net.minecraft.util.Vec3
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -42,12 +46,12 @@ class ChestAura : Module() {
     private val delay by setting(NumberValue("Delay", 200.0, 0.0, 2000.0, 50.0))
     private val noRepeat by setting(BooleanValue("NoRepeat", true))
     private val reopenDelay by setting(
-        NumberValue("ReopenDelay", 5000.0, 0.0, 30000.0, 500.0, Setting.Visibility { !noRepeat })
+        NumberValue("ReopenDelay", 5000.0, 0.0, 30000.0, 500.0, { !noRepeat })
     )
     private val fov by setting(NumberValue("FOV", 180.0, 10.0, 360.0, 10.0))
     private val rotate by setting(BooleanValue("Rotate", true))
     private val rotationSpeed by setting(
-        NumberValue("RotationSpeed", 180.0, 10.0, 180.0, 10.0, Setting.Visibility { rotate })
+        NumberValue("RotationSpeed", 180.0, 10.0, 180.0, 10.0, { rotate })
     )
     private val throughWalls by setting(BooleanValue("ThroughWalls", false))
     private val chests by setting(BooleanValue("Chests", true))
@@ -55,7 +59,7 @@ class ChestAura : Module() {
     private val swing by setting(BooleanValue("Swing", true))
     private val closeEmpty by setting(BooleanValue("CloseEmpty", true))
     private val closeDelay by setting(
-        NumberValue("CloseDelay", 600.0, 100.0, 3000.0, 100.0, Setting.Visibility { closeEmpty })
+        NumberValue("CloseDelay", 600.0, 100.0, 3000.0, 100.0, { closeEmpty })
     )
 
     private data class ChestTarget(
@@ -72,6 +76,9 @@ class ChestAura : Module() {
     private val emptyTimer = DelayTimer()
     private val openedAt = HashMap<BlockPos, Long>()
     private val visited = HashSet<BlockPos>()
+    private val retryAt = HashMap<BlockPos, Long>()
+    private val failures = HashMap<BlockPos, Int>()
+    private val abandoned = HashSet<BlockPos>()
     private var pending: PendingOpen? = null
     private var openedByAura = false
     private var chestOpenSeen = false
@@ -81,6 +88,9 @@ class ChestAura : Module() {
     override fun onEnable() {
         openTimer.reset(1000L)
         emptyTimer.reset()
+        retryAt.clear()
+        failures.clear()
+        abandoned.clear()
         resetState()
     }
 
@@ -106,6 +116,9 @@ class ChestAura : Module() {
     private fun clearOpened() {
         openedAt.clear()
         visited.clear()
+        retryAt.clear()
+        failures.clear()
+        abandoned.clear()
     }
 
     @EventTarget
@@ -120,7 +133,7 @@ class ChestAura : Module() {
             chestOpenSeen = true
             if (openedByAura) {
                 pending?.let {
-                    markVisited(it.pos)
+                    confirmOpened(it.pos)
                     pending = null
                 }
                 if (mc.currentScreen is GuiChest) {
@@ -151,6 +164,7 @@ class ChestAura : Module() {
             }
             pending = null
             openedByAura = false
+            onOpenFailed(wait.pos)
         }
         if (currentScreen != null) {
             target = null
@@ -196,7 +210,7 @@ class ChestAura : Module() {
             return
         }
         if (System.currentTimeMillis() - selectedAt < SELECT_DELAY_MS) return
-        if (rotate && !isAimed(t)) return
+        if (!canClick(t)) return
         if (player.isUsingItem) return
         if (player.isSneaking && player.heldItem != null) return
 
@@ -210,16 +224,35 @@ class ChestAura : Module() {
             target = null
             return
         }
-        if (swing) {
-            player.swingItem()
-        }
-        markOpened(t.pos)
         pending = PendingOpen(t.pos, System.currentTimeMillis())
         openedByAura = true
         openTimer.reset()
         emptyTimer.reset()
         InventoryActionLock.markAction(this)
         target = null
+    }
+
+    /** Only swing once the server confirms the container (window opened and is a chest). */
+    private fun confirmOpened(pos: BlockPos) {
+        failures.remove(pos)
+        retryAt.remove(pos)
+        abandoned.remove(pos)
+        markOpened(pos)
+        markVisited(pos)
+        if (swing) {
+            player?.swingItem()
+        }
+    }
+
+    private fun onOpenFailed(pos: BlockPos) {
+        val count = (failures[pos] ?: 0) + 1
+        failures[pos] = count
+        if (count >= MAX_RETRIES) {
+            abandoned.add(pos)
+        } else {
+            retryAt[pos] = System.currentTimeMillis() + RETRY_COOLDOWN_MS
+        }
+        openTimer.reset()
     }
 
     /** Yield to KillAura while it has a target, and to Scaffold while it is actively bridging. */
@@ -244,7 +277,7 @@ class ChestAura : Module() {
     private fun scanTarget(player: net.minecraft.client.entity.EntityPlayerSP): ChestTarget? {
         val world = this.world ?: return null
         val eyes = player.getPositionEyes(1f)
-        val reach = minOf(range, SERVER_REACH).toDouble()
+        val reach = reachDistance()
         val reachSq = reach * reach
         val cooldown = if (noRepeat) RETRY_COOLDOWN_MS else reopenDelay.toLong()
         val now = System.currentTimeMillis()
@@ -260,6 +293,9 @@ class ChestAura : Module() {
                 continue
             }
             if (!isContainerBlock(pos)) continue
+            if (pos in abandoned) continue
+            val retry = retryAt[pos]
+            if (retry != null && now < retry) continue
             if (noRepeat && pos in visited) continue
             val opened = openedAt[pos] ?: 0L
             if (opened > 0L && now - opened < cooldown) continue
@@ -268,6 +304,7 @@ class ChestAura : Module() {
             if (feetSq > reachSq) continue
             val center = Vec3(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5)
             if (fov < 359.5 && angleDifference(rotationTo(center)) > fov) continue
+            if (!isOpenable(pos)) continue
 
             val candidate = resolveTarget(pos, center, eyes, feetSq) ?: continue
             val current = best
@@ -298,9 +335,12 @@ class ChestAura : Module() {
     private fun isTargetValid(t: ChestTarget): Boolean {
         val player = this.player ?: return false
         val world = this.world ?: return false
-        if (!isContainerBlock(t.pos)) return false
+        if (!isContainerBlock(t.pos) || !isOpenable(t.pos)) return false
+        if (t.pos in abandoned) return false
+        val retry = retryAt[t.pos]
+        if (retry != null && System.currentTimeMillis() < retry) return false
         if (noRepeat && t.pos in visited) return false
-        val reach = minOf(range, SERVER_REACH).toDouble()
+        val reach = reachDistance()
         if (player.getDistanceSqToCenter(t.pos) > reach * reach) return false
         if (!throughWalls) {
             val trace = world.rayTraceBlocks(player.getPositionEyes(1f), t.center, false, true, false)
@@ -314,6 +354,72 @@ class ChestAura : Module() {
     private fun isContainerBlock(pos: BlockPos): Boolean {
         val block = this.world?.getBlockState(pos)?.block ?: return false
         return (chests && block is BlockChest) || (enderChests && block is BlockEnderChest)
+    }
+
+    /** Reject chests that vanilla would not open (blocked above, in use, looted hologram markers). */
+    private fun isOpenable(pos: BlockPos): Boolean {
+        val world = this.world ?: return false
+        val block = world.getBlockState(pos).block
+        if (chests && block is BlockChest) {
+            val lockable = try {
+                block.getLockableContainer(world, pos)
+            } catch (_: Throwable) {
+                null
+            }
+            if (lockable == null) return false
+            val tile = world.getTileEntity(pos) as? TileEntityChest ?: return false
+            if (tile.numPlayersUsing > 0) return false
+            return !markedEmpty(pos)
+        }
+        if (enderChests && block is BlockEnderChest) {
+            val tile = world.getTileEntity(pos) as? TileEntityEnderChest ?: return false
+            if (tile.numPlayersUsing > 0) return false
+            return true
+        }
+        return false
+    }
+
+    private fun markedEmpty(pos: BlockPos): Boolean {
+        val world = this.world ?: return false
+        val box = AxisAlignedBB(
+            pos.x - 1.0, pos.y + 0.8, pos.z - 1.0,
+            pos.x + 2.0, pos.y + 1.5, pos.z + 2.0
+        )
+        for (stand in world.getEntitiesWithinAABB(EntityArmorStand::class.java, box)) {
+            if (!stand.hasCustomName()) continue
+            val name = stand.displayName.unformattedText.lowercase(Locale.ROOT)
+            if (name.contains("empty") || name.contains(":")) return true
+        }
+        return false
+    }
+
+    private fun reachDistance(): Double = minOf(range, SERVER_REACH).toDouble()
+
+    /**
+     * Validate the click against the rotation the server actually knows (this tick's outgoing C03).
+     * ThroughWalls only relaxes the raycast; with rotation enabled we still wait for it to converge.
+     */
+    private fun canClick(t: ChestTarget): Boolean {
+        val rotation = RotationUtils.serverRotation
+        if (rayHitsTarget(rotation, t.pos)) return true
+        if (!throughWalls) return false
+        if (!rotate) return true
+        return rotationClose(rotation, rotationTo(t.center))
+    }
+
+    private fun rayHitsTarget(rotation: Rotation, pos: BlockPos): Boolean {
+        val world = this.world ?: return false
+        val player = this.player ?: return false
+        val eyes = player.getPositionEyes(1f)
+        val look = RotationUtils.getVectorForRotation(rotation)
+        val len = reachDistance() + 1.0
+        val end = Vec3(
+            eyes.xCoord + look.xCoord * len,
+            eyes.yCoord + look.yCoord * len,
+            eyes.zCoord + look.zCoord * len
+        )
+        val trace = world.rayTraceBlocks(eyes, end, false, true, false)
+        return trace != null && trace.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK && trace.blockPos == pos
     }
 
     private fun rotationTo(point: Vec3): Rotation {
@@ -333,9 +439,7 @@ class ChestAura : Module() {
         return sqrt(dy * dy + dp * dp)
     }
 
-    private fun isAimed(t: ChestTarget): Boolean {
-        val current = RotationManager.getRotation()
-        val desired = rotationTo(t.center)
+    private fun rotationClose(current: Rotation, desired: Rotation): Boolean {
         val dy = abs(MathHelper.wrapAngleTo180_float(desired.yaw - current.yaw))
         val dp = abs(desired.pitch - current.pitch)
         return dy <= 8f && dp <= 8f
@@ -352,6 +456,7 @@ class ChestAura : Module() {
         private const val SERVER_REACH = 7.99
         private const val SELECT_DELAY_MS = 50L
         private const val RETRY_COOLDOWN_MS = 1500L
+        private const val MAX_RETRIES = 4
 
         @JvmStatic
         fun isLootingActive(): Boolean {

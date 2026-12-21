@@ -51,6 +51,7 @@ class TargetStrafe : Module() {
     private val jitterFreq by setting(NumberValue("JitterFreq", 0.5, 0.0, 2.0, 0.1))
 
     private val antiStuck by setting(BooleanValue("AntiStuck", true))
+    private val flypass by setting(BooleanValue("FlyPass", true))
     private val antiVoid by setting(
         BooleanValue("AntiVoid", false, visible = { antiStuck })
     )
@@ -79,8 +80,9 @@ class TargetStrafe : Module() {
 
     @EventTarget
     private fun onMotion(em: MotionEvent) {
-        if (em.motionType != MotionEvent.MotionType.PRE) return
         displayName = pathMode
+        if (em.motionType != MotionEvent.MotionType.PRE) return
+        if ((Oxygen.moduleManager.getModule(Fly::class.java) as Fly).toggle) return
         updateTarget()
         if (antiStuck && flipTimer.hasPassed(450.0)) {
             val inVoid = antiVoid && PlayerUtils.isMoving() && isVoidBelow()

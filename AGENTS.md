@@ -76,6 +76,7 @@ gradlew-jdk8.cmd runClient                      # 本地启动客户端
   - 毛玻璃背景走 `BlurEngine.panel(x, y, w, h).round(r).tint(argb).draw()`；调用前确保处于标准 GUI overlay 矩阵基准，绘制后恢复 GL 状态与矩阵。`HUD.Blur` 关闭或 `BlurEngine` 不可用时要有纯色圆角回退。
   - 调用 `BlurEngine` / `FlatUi` 的面板不得依赖外层未重置的 `translate/scale`；聊天面板等特殊坐标系以 `MixinGuiNewChat` 的处理为准（`setupOverlayRendering` 重建基准）。
   - 不要给窗口加黑色外阴影/veil 之类的“装饰”，保持界面干净。
+- 原版状态栏替换（`HUD.StatusHud` → `NativeStatusHud`）：`HEALTH/FOOD/EXPERIENCE/ARMOR/AIR/HEALTHMOUNT/JUMPBAR` 通过 Forge `RenderGameOverlayEvent.Pre` 取消（监听器在 `Oxygen.registerEvent` 注册到 `MinecraftForge.EVENT_BUS`）；**不要取消 Forge 的 `HOTBAR` Pre**，那会跳过原版 `GuiIngame.renderTooltip` 并连带让 `Render2DEvent`/`RenderGuiEvent` 不触发、全部自绘 HUD 消失。物品栏在 `MixinGuiIngame` 的 `renderTooltip` HEAD 取消，并在取消前手动派发 `RenderGuiEvent`。Forge 事件监听方法用 `@SubscribeEvent`（对象注册即可），不要和模块的 `@EventTarget` 混淆。原版切换物品名称由 `GuiIngameForge.renderToolHightlight` 绘制（不是 `GuiIngame.renderSelectedItem`），替换时通过 `MixinGuiIngameForge`（`remap = false`）HEAD 取消并自绘同尺寸提示。
 - 聊天相关（`BetterChat` 模块与 `MixinGuiNewChat`）：同一消息合并、字体、动画、方形/圆角背景、圆角面板的模糊与 `ChatAnim`（easeOutCubic，淡入 180ms / 高度 210ms）分别由对应开关控制；`ChatFont && ChatRect` 时走整块圆角面板，否则维持旧逐行样式；模块关闭时恢复原版聊天。
 - **不要在任何 Mixin 类内部声明静态内部类并直接引用**：Mixin 会把它识别为 mixin 类并抛出 `NoClassDefFoundError: ... is a mixin class and cannot be referenced directly`。需要辅助类时放到普通包（例如 `gui/chat/ChatAnim.kt`）并在 Mixin 中持有实例。
 

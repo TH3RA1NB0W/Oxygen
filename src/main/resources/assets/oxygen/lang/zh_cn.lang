@@ -141,6 +141,7 @@ clickgui.module.InvMove.desc=在容器界面中保持移动
 clickgui.module.NoSlow.desc=去除使用物品时的减速
 clickgui.module.Speed.desc=移动加速与模式设置
 clickgui.module.Sprint.desc=自动疾跑与保持设置
+clickgui.module.Phase.desc=穿墙（NoClip 与碰撞穿墙模式）
 clickgui.module.TargetStrafe.desc=围绕目标进行环绕移动
 clickgui.module.Animation.desc=修改挥剑与物品动画
 clickgui.module.BetterChat.desc=自定义聊天字体、合并、动画与圆角背景

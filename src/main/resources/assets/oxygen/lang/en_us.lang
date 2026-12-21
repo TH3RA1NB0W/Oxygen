@@ -141,6 +141,7 @@ clickgui.module.InvMove.desc=Keeps moving while in container screens
 clickgui.module.NoSlow.desc=Removes slowdown while using items
 clickgui.module.Speed.desc=Movement speed boost and mode settings
 clickgui.module.Sprint.desc=Auto-sprint and keep-sprint settings
+clickgui.module.Phase.desc=Phase through blocks (NoClip and collision phase modes)
 clickgui.module.TargetStrafe.desc=Strafes around the target
 clickgui.module.Animation.desc=Custom swing and item animations
 clickgui.module.BetterChat.desc=Custom chat font, merging, animation and rounded background

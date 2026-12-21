@@ -13,9 +13,6 @@ import org.oxygen.utils.render.RenderUtil
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.client.renderer.GlStateManager
-import net.minecraft.client.resources.I18n
-import net.minecraft.potion.Potion
-import net.minecraft.util.EnumChatFormatting
 import org.lwjgl.opengl.GL11
 import java.awt.Color
 import kotlin.math.ceil
@@ -510,51 +507,5 @@ class ModListHudElement(private val hud: HUD) : HudElement("modlist", "ModList",
     private fun isBlacklisted(mod: Module): Boolean = when (mod.category) {
         Category.Render, Category.ClientSetting -> true
         else -> false
-    }
-}
-
-class PotionHudElement(private val hud: HUD) : HudElement("potions", "PotionStatus", 0f, 0f) {
-
-    override fun render(sr: ScaledResolution): Boolean {
-        val player = MinecraftWrapper.player ?: return false
-        val effects = player.activePotionEffects
-        if (effects == null || effects.isEmpty()) {
-            setSize(0f, 0f)
-            return false
-        }
-        if (!placed) {
-            placeDefault(
-                (sr.scaledWidth - 140f).coerceAtLeast(0f),
-                (sr.scaledHeight - 60f).coerceAtLeast(0f),
-                sr
-            )
-        }
-
-        val fontRenderer = mc.fontRendererObj
-        var yy = y
-        var maxW = 0f
-        for (effect in effects) {
-            val potion = Potion.potionTypes[effect.potionID] ?: continue
-            var pType: String = I18n.format(potion.name, arrayOfNulls<Any>(0))
-            when (effect.amplifier) {
-                1 -> pType = pType + EnumChatFormatting.DARK_AQUA + " II"
-                2 -> pType = pType + EnumChatFormatting.BLUE + " III"
-                3 -> pType = pType + EnumChatFormatting.DARK_PURPLE + " IV"
-            }
-            var d2 = ""
-            if (effect.duration < 600 && effect.duration > 300) {
-                d2 = EnumChatFormatting.YELLOW.toString() + Potion.getDurationString(effect)
-            } else if (effect.duration < 300) {
-                d2 = EnumChatFormatting.RED.toString() + Potion.getDurationString(effect)
-            } else if (effect.duration > 600) {
-                d2 = EnumChatFormatting.WHITE.toString() + Potion.getDurationString(effect)
-            }
-            val text = "$pType : $d2"
-            fontRenderer.drawStringWithShadow(text, x, yy, ColorUtils.DARKMAGENTA.color)
-            maxW = max(maxW, fontRenderer.getStringWidth(text).toFloat())
-            yy += fontRenderer.FONT_HEIGHT + 2f
-        }
-        setSize(maxW, yy - y)
-        return yy > y
     }
 }

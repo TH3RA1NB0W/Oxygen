@@ -3,6 +3,7 @@ package org.oxygen.injection.mixins;
 import org.oxygen.event.events.Render2DEvent;
 import org.oxygen.event.events.RenderGuiEvent;
 import net.minecraft.client.renderer.GlStateManager;
+import org.oxygen.gui.hud.NativeStatusHud;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -16,11 +17,15 @@ import net.minecraft.scoreboard.ScoreObjective;
 @Mixin(GuiIngame.class)
 public class MixinGuiIngame extends Gui {
 
-	@Inject(method = { "renderTooltip" }, at = { @At("HEAD") })
+	@Inject(method = { "renderTooltip" }, at = { @At("HEAD") }, cancellable = true)
     private void renderTooltip1(final ScaledResolution sr, final float partialTicks, final CallbackInfo ci) {
         new Render2DEvent(sr, partialTicks).call();
         GlStateManager.color(1, 1, 1);
-	}
+        if (NativeStatusHud.shouldReplaceHotbar()) {
+            new RenderGuiEvent(sr).call();
+            ci.cancel();
+        }
+    }
 
     @Inject(method = { "renderTooltip" }, at = { @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;disableBlend()V") })
     private void renderTooltip2(final ScaledResolution sr, final float partialTicks, final CallbackInfo ci) {

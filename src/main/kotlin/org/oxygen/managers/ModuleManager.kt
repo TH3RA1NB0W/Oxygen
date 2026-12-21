@@ -44,6 +44,7 @@ class ModuleManager {
         addModule(NoSlow())
         addModule(Speed())
         addModule(Sprint())
+        addModule(Phase())
         addModule(TargetStrafe())
 
         addModule(Animation())
