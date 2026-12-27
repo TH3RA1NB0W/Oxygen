@@ -49,7 +49,7 @@ object HudManager : SettingHost {
         "BlurAmount", 100.0, 0.0, 100.0, 5.0, onChanged = { syncBlurEngine() }
     )
 
-    val glow by booleanSetting("Glow", false, onChanged = { syncBlurEngine() })
+    val glow by booleanSetting("Glow", true, onChanged = { syncBlurEngine() })
 
     private val glowColors = linkedMapOf(
         "Black" to Color(25, 25, 25, 255),
