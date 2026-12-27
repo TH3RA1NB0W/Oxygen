@@ -1,250 +1,54 @@
 package org.oxygen.gui.hud
 
-import org.oxygen.Oxygen
-import org.oxygen.gui.clickgui.flat.FlatMetrics
-import org.oxygen.gui.clickgui.flat.FlatRect
-import org.oxygen.gui.clickgui.flat.FlatTheme
-import org.oxygen.gui.clickgui.flat.FlatUi
-import org.oxygen.gui.clickgui.flat.alphaOf
-import org.oxygen.gui.clickgui.flat.lerpColor
-import org.oxygen.gui.clickgui.flat.withAlpha
-import org.oxygen.module.modules.client.ClickGui
-import org.oxygen.utils.render.ColorUtils
-import org.oxygen.utils.render.GuiRenderUtils
-import org.oxygen.utils.render.RenderUtil
-import net.minecraft.client.gui.GuiScreen
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
-import kotlin.math.abs
-import kotlin.math.max
+import org.lwjgl.input.Keyboard
+import org.oxygen.graphics.render2d.Canvas2D
+import org.oxygen.managers.HudManager
+import org.oxygen.module.modules.client.ClickGui
+import org.oxygen.gui.components.ModeSwitch
+import org.oxygen.graphics.compose.Align
+import org.oxygen.graphics.compose.Box
+import org.oxygen.graphics.compose.Canvas
+import org.oxygen.graphics.compose.ComposeScreen
+import org.oxygen.graphics.compose.Modifier
+import org.oxygen.graphics.compose.Text
+import org.oxygen.graphics.compose.VirtualCanvas
+import org.oxygen.gui.settings.SettingsDialogs
+import org.oxygen.gui.theme.ClickGuiMetrics
+import org.oxygen.utils.Lang
+import org.oxygen.utils.render.ColorUtils
 
-class HudEditorScreen : GuiScreen() {
+/**
+ * Compose HUD editor: draws the default dimmed background, renders all HUD elements through
+ * [HudManager.renderAll] and layers a Compose overlay on top (Canvas2D selection boxes, hidden
+ * markers, labels, edge/center snap guides, the floating [HudEditorPanel] configuration panel,
+ * title/hint and the ClickGui/HUD Editor mode switch). Dragging and right-click visibility run in
+ * scaled-logical coordinates through [HudEditorState]; panel clicks/settings and setting dialogs
+ * are routed to Compose, and HUD config is saved on drag release, visibility toggles, setting edits
+ * and close.
+ */
+class HudEditorScreen(val state: HudEditorState = HudEditorState()) :
+    ComposeScreen({ HudEditorContent(state) }, drawBackdrop = false) {
 
-    private var dragging: HudElement? = null
-    private var dragOffsetX = 0f
-    private var dragOffsetY = 0f
-    private var hovered: HudElement? = null
-    private var snapX = false
-    private var snapY = false
+    /** Set by the mode-switch glider after its slide settles; consumed on the next drawScreen. */
+    var queuedClickGuiSwitch: Boolean = false
 
-    private val switchUi = FlatUi()
-    private val switchPalette = FlatTheme.DARK
-    private var switchClickRect = FlatRect(0f, 0f, 0f, 0f)
-    private var switchHover = 0f
-    private var lastFrameMs = 0L
+    private var savedControllerRevision: Int = Int.MIN_VALUE
 
     override fun initGui() {
         HudManager.editorOpen = true
-    }
-
-    override fun drawScreen(mouseX: Int, mouseY: Int, partialTicks: Float) {
-        drawDefaultBackground()
-        val sr = ScaledResolution(mc)
-        val mx = mouseX.toFloat()
-        val my = mouseY.toFloat()
-
-        HudManager.renderAll(sr)
-
-        drawGuides(sr)
-        drawSelection(mx, my)
-
-        val fontmanager = Oxygen.fontmanager
-        val title = "HUD Editor"
-        fontmanager.font(22).drawString(
-            title,
-            sr.scaledWidth / 2f - fontmanager.font(22).getStringWidth(title) / 2f,
-            8f, ColorUtils.WHITE.color
-        )
-        val hint = "左键拖动 · 右键显隐 · ESC 退出"
-        fontmanager.font(14).drawString(
-            hint,
-            sr.scaledWidth / 2f - fontmanager.font(14).getStringWidth(hint) / 2f,
-            sr.scaledHeight - 20f, ColorUtils.GREY.color
-        )
-
-        drawSwitch(sr, mx, my)
-
-        super.drawScreen(mouseX, mouseY, partialTicks)
-    }
-
-    private fun drawSwitch(sr: ScaledResolution, mxLogical: Float, myLogical: Float) {
-        val now = System.currentTimeMillis()
-        val dt = if (lastFrameMs == 0L) 0.016f else ((now - lastFrameMs).coerceIn(0L, 50L) / 1000f)
-        lastFrameMs = now
-
-        val ui = switchUi
-        ui.update(sr)
-        val pal = switchPalette
-        val mx = ui.toVirtualX(mxLogical)
-        val my = ui.toVirtualY(myLogical)
-
-        val label1 = "ClickGui"
-        val label2 = "HUD Editor"
-        val tracking = 14f * 0.03f
-        val segH = 36f
-        val seg1W = max(118f, ui.textWidth(14, label1, tracking) + 36f)
-        val seg2W = max(118f, ui.textWidth(14, label2, tracking) + 36f)
-        val pillH = 44f
-        val pillPad = 4f
-        val pillW = seg1W + seg2W + pillPad * 2f
-        val pillX = (FlatMetrics.STAGE_W - pillW) / 2f
-        val pillY = FlatMetrics.STAGE_H - 104f - pillH
-        val seg1 = FlatRect(pillX + pillPad, pillY + pillPad, seg1W, segH)
-        val seg2 = FlatRect(seg1.right, pillY + pillPad, seg2W, segH)
-        switchClickRect = seg1
-
-        val hovered = seg1.contains(mx, my, 2f)
-        switchHover += ((if (hovered) 1f else 0f) - switchHover) * (dt * 16f).coerceIn(0f, 1f)
-
-        GlStateManager.pushMatrix()
-        GlStateManager.translate(ui.originX, ui.originY, 0f)
-        GlStateManager.scale(ui.scale, ui.scale, 1f)
-        GlStateManager.disableDepth()
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        try {
-            ui.drawSoftShadow(pillX, pillY, pillW, pillH, pillH / 2f, pal.windowShadowRgb, 0.34f, 8f, 4f, 6)
-            ui.drawRoundedRect(pillX, pillY, pillW, pillH, pillH / 2f, pal.window)
-            ui.drawRoundedOutline(pillX, pillY, pillW, pillH, pillH / 2f, pal.windowBorder, 1f)
-            ui.drawRoundedOutline(
-                pillX + 1f, pillY + 1f, pillW - 2f, pillH - 2f, pillH / 2f - 1f, pal.cardBorder, 0.8f
-            )
-
-            ui.drawSoftShadow(seg2.x, seg2.y, seg2.w, seg2.h, segH / 2f, pal.accentShadowRgb, 0.24f, 4f, 3f, 4)
-            ui.drawRoundedRect(seg2.x, seg2.y, seg2.w, seg2.h, segH / 2f, pal.accent)
-            ui.drawTextCentered(14, label2, seg2.cx, seg2.cy, FlatTheme.WHITE, tracking)
-
-            val e = switchHover
-            if (e > 0.01f) {
-                ui.drawRoundedRect(
-                    seg1.x, seg1.y, seg1.w, seg1.h, segH / 2f,
-                    withAlpha(pal.accentSoft, (alphaOf(pal.accentSoft) / 255f) * e)
-                )
-            }
-            ui.drawTextCentered(14, label1, seg1.cx, seg1.cy, lerpColor(pal.ink2, pal.accentDeep, e), tracking)
-        } finally {
-            ui.clearScissor()
-            GlStateManager.color(1f, 1f, 1f, 1f)
-            GlStateManager.enableDepth()
-            GlStateManager.popMatrix()
-        }
-    }
-
-    private fun drawGuides(sr: ScaledResolution) {
-        if (dragging == null) {
-            return
-        }
-        val guideColor = ColorUtils.AZURE.color
-        if (snapX) {
-            val centerX = sr.scaledWidth / 2f
-            RenderUtil.drawRect(centerX.toDouble(), 0.0, (centerX + 1f).toDouble(), sr.scaledHeight.toDouble(), guideColor)
-        }
-        if (snapY) {
-            val centerY = sr.scaledHeight / 2f
-            RenderUtil.drawRect(0.0, centerY.toDouble(), sr.scaledWidth.toDouble(), (centerY + 1f).toDouble(), guideColor)
-        }
-    }
-
-    private fun drawSelection(mx: Float, my: Float) {
-        hovered = null
-        HudManager.elements.forEach { element ->
-            if (element.width > 0f && element.contains(mx, my)) {
-                hovered = element
-            }
-        }
-
-        HudManager.elements.forEach { element ->
-            val active = element === hovered || element === dragging
-            if (element.width > 0f && element.visible) {
-                if (active) {
-                    GuiRenderUtils.drawRoundedRect(
-                        element.x - 3f, element.y - 3f,
-                        element.width + 6f, element.height + 6f,
-                        3f, RenderUtil.reAlpha(ColorUtils.WHITE.color, 0.06f),
-                        1f, if (element === dragging) ColorUtils.AZURE.color else RenderUtil.reAlpha(ColorUtils.WHITE.color, 0.75f)
-                    )
-                    drawLabel(element)
-                }
-            } else {
-                GuiRenderUtils.drawRoundedRect(
-                    element.x - 3f, element.y - 3f,
-                    element.width + 6f, element.height + 6f,
-                    3f, RenderUtil.reAlpha(ColorUtils.BLACK.color, 0.35f),
-                    1f, if (active) ColorUtils.AZURE.color else RenderUtil.reAlpha(ColorUtils.GREY.color, 0.6f)
-                )
-                if (element.width > 0f) {
-                    drawLabel(element, hidden = true)
-                }
-            }
-        }
-    }
-
-    private fun drawLabel(element: HudElement, hidden: Boolean = false) {
-        val color = if (hidden) RenderUtil.reAlpha(ColorUtils.GREY.color, 0.9f) else ColorUtils.WHITE.color
-        Oxygen.fontmanager.font(14).drawString(element.displayName, element.x, element.y - 14f, color)
-    }
-
-    override fun mouseClicked(mouseX: Int, mouseY: Int, mouseButton: Int) {
-        if (mouseButton == 0 &&
-            switchClickRect.contains(
-                switchUi.toVirtualX(mouseX.toFloat()),
-                switchUi.toVirtualY(mouseY.toFloat()), 2f
-            )
-        ) {
-            mc.displayGuiScreen(ClickGui.flatGUI)
-            return
-        }
-        val element = hovered
-        if (element != null) {
-            if (mouseButton == 0) {
-                dragging = element
-                dragOffsetX = element.x - mouseX
-                dragOffsetY = element.y - mouseY
-            } else if (mouseButton == 1) {
-                if (!element.placed) {
-                    element.placeDefault(element.x, element.y, ScaledResolution(mc))
-                }
-                element.visible = !element.visible
-                HudManager.save()
-            }
-        }
-        super.mouseClicked(mouseX, mouseY, mouseButton)
-    }
-
-    override fun mouseClickMove(mouseX: Int, mouseY: Int, clickedMouseButton: Int, timeSinceLastClick: Long) {
-        val element = dragging
-        if (element != null) {
-            val sr = ScaledResolution(mc)
-            val nx = mouseX + dragOffsetX
-            val ny = mouseY + dragOffsetY
-            val halfW = sr.scaledWidth / 2f
-            val halfH = sr.scaledHeight / 2f
-
-            var sx = nx.toFloat()
-            var sy = ny.toFloat()
-            snapX = abs(nx + element.width / 2f - halfW) < SNAP_THRESHOLD
-            if (snapX) {
-                sx = halfW - element.width / 2f
-            }
-            snapY = abs(ny + element.height / 2f - halfH) < SNAP_THRESHOLD
-            if (snapY) {
-                sy = halfH - element.height / 2f
-            }
-            element.moveTo(sx, sy, sr.scaledWidth.toFloat(), sr.scaledHeight.toFloat())
-        }
-    }
-
-    override fun mouseReleased(mouseX: Int, mouseY: Int, state: Int) {
-        if (dragging != null) {
-            dragging = null
-            snapX = false
-            snapY = false
-            HudManager.save()
-        }
-        super.mouseReleased(mouseX, mouseY, state)
+        savedControllerRevision = state.controller.revision
+        super.initGui()
     }
 
     override fun onGuiClosed() {
+        state.controller.closeDialogs()
         HudManager.editorOpen = false
         HudManager.save()
         super.onGuiClosed()
@@ -252,7 +56,208 @@ class HudEditorScreen : GuiScreen() {
 
     override fun doesGuiPauseGame(): Boolean = false
 
-    companion object {
-        private const val SNAP_THRESHOLD = 4f
+    override fun drawScreen(mouseX: Int, mouseY: Int, partialTicks: Float) {
+        if (queuedClickGuiSwitch) {
+            queuedClickGuiSwitch = false
+            mc.displayGuiScreen(ClickGui.gui)
+            return
+        }
+        drawDefaultBackground()
+        val sr = ScaledResolution(mc)
+        HudManager.renderAll(sr)
+        if (isOverUi(mouseX, mouseY)) state.clearHover() else state.updateHover(mouseX.toFloat(), mouseY.toFloat())
+        super.drawScreen(mouseX, mouseY, partialTicks)
     }
+
+    private fun hitsTag(vx: Float, vy: Float, tag: String, pad: Float = 2f): Boolean {
+        val node = findTag(tag) ?: return false
+        return vx >= node.x - pad && vx <= node.x + node.w + pad &&
+            vy >= node.y - pad && vy <= node.y + node.h + pad
+    }
+
+    /** True when the scaled-logical pointer is over the configuration panel, dialogs or mode switch. */
+    private fun isOverUi(mouseX: Int, mouseY: Int): Boolean {
+        if (state.controller.hasOpenDialog()) return true
+        val sr = ScaledResolution(mc)
+        val vx = VirtualCanvas.toVirtualX(mouseX.toFloat(), sr)
+        val vy = VirtualCanvas.toVirtualY(mouseY.toFloat(), sr)
+        for (tag in UI_TAGS) {
+            if (hitsTag(vx, vy, tag)) return true
+        }
+        return false
+    }
+
+    override fun mouseClicked(mouseX: Int, mouseY: Int, mouseButton: Int) {
+        val mx = mouseX.toFloat()
+        val my = mouseY.toFloat()
+        if (isOverUi(mouseX, mouseY)) {
+            super.mouseClicked(mouseX, mouseY, mouseButton)
+            return
+        }
+        if (mouseButton == 0) {
+            val hit = state.elementAt(mx, my)
+            if (hit != null) {
+                clearFocus()
+                state.select(hit)
+                if (state.startDrag(mx, my)) return
+                return
+            }
+        } else if (mouseButton == 1) {
+            if (state.toggleVisibleAt(mx, my, ScaledResolution(mc))) return
+        }
+        super.mouseClicked(mouseX, mouseY, mouseButton)
+    }
+
+    override fun mouseClickMove(mouseX: Int, mouseY: Int, clickedMouseButton: Int, timeSinceLastClick: Long) {
+        if (state.dragging != null) {
+            state.dragTo(mouseX.toFloat(), mouseY.toFloat(), ScaledResolution(mc))
+            return
+        }
+        super.mouseClickMove(mouseX, mouseY, clickedMouseButton, timeSinceLastClick)
+    }
+
+    override fun mouseReleased(mouseX: Int, mouseY: Int, state: Int) {
+        if (this.state.dragging != null) {
+            this.state.endDrag()
+            HudManager.save()
+        }
+        super.mouseReleased(mouseX, mouseY, state)
+        if (this.state.controller.revision != savedControllerRevision) {
+            savedControllerRevision = this.state.controller.revision
+            HudManager.save()
+        }
+    }
+
+    override fun keyTyped(typedChar: Char, keyCode: Int) {
+        if (keyCode == Keyboard.KEY_ESCAPE) {
+            if (state.controller.hasOpenDialog()) {
+                state.controller.closeDialogs()
+                return
+            }
+            mc.displayGuiScreen(null)
+            return
+        }
+        super.keyTyped(typedChar, keyCode)
+    }
+
+    companion object {
+        private val UI_TAGS = arrayOf(
+            "hud:panel",
+            "hud:mode:clickgui",
+            "hud:mode:hud"
+        )
+    }
+}
+
+@Composable
+fun HudEditorContent(state: HudEditorState) {
+    Box(modifier = Modifier.fillMaxSize(), align = Align.TOP_START) {
+        Canvas(
+            modifier = Modifier.width(1920f).height(1080f).tag("hud:overlay")
+        ) { canvas: Canvas2D, _ -> drawHudOverlay(canvas, state) }
+        Box(
+            modifier = Modifier.width(1920f).height(40f).offset(y = 18f).tag("hud:title"),
+            align = Align.TOP_CENTER
+        ) {
+            Text(Lang.tr("oxygenui.hud.editor.title"), 26, 0xFFFFFFFF.toInt())
+        }
+        Box(
+            modifier = Modifier.width(1920f).height(24f).offset(y = 1036f).tag("hud:hint"),
+            align = Align.TOP_CENTER
+        ) {
+            Text(Lang.tr("oxygenui.hud.editor.hint"), 14, 0xCCFFFFFF.toInt())
+        }
+        HudEditorPanel(state)
+        HudModeSwitch()
+        SettingsDialogs(state.controller)
+    }
+}
+
+/**
+ * Paints selection outlines/markers, hidden-element markers, element labels and the snap guides.
+ * HUD element coordinates are scaled-logical pixels; convert them into the virtual canvas using
+ * the same [VirtualCanvas.transform] as the host so overlays line up at any GUI scale.
+ */
+private fun drawHudOverlay(canvas: Canvas2D, state: HudEditorState) {
+    val mc = Minecraft.getMinecraft() ?: return
+    val sr = ScaledResolution(mc)
+    val t = VirtualCanvas.transform(sr)
+    if (t.scale <= 0f) return
+    fun vx(x: Float) = (x - t.originX) / t.scale
+    fun vy(y: Float) = (y - t.originY) / t.scale
+    fun vw(w: Float) = w / t.scale
+    fun vh(h: Float) = h / t.scale
+    val stroke = 1f / t.scale
+    val radius = 3f / t.scale
+    val azure = ColorUtils.AZURE.color
+
+    for (element in HudManager.elements) {
+        val selected = state.isSelected(element)
+        val active = selected || element === state.hovered || element === state.dragging
+        val x = element.x
+        val y = element.y
+        val w = element.width
+        val h = element.height
+        if (w <= 0f || h <= 0f) continue
+        val edgeColor = when {
+            element === state.dragging || selected -> azure
+            active -> 0xBFFFFFFF.toInt()
+            else -> 0x99A7ADBA.toInt()
+        }
+        if (element.visible) {
+            if (active) {
+                canvas.roundRect(vx(x - 3f), vy(y - 3f), vw(w + 6f), vh(h + 6f), radius, 0x0FFFFFFF)
+            }
+            if (active || element.layoutEditable) {
+                canvas.outline(
+                    vx(x - 3f), vy(y - 3f), vw(w + 6f), vh(h + 6f), radius,
+                    if (active) edgeColor else 0x55A7ADBA, stroke
+                )
+            }
+            if (active) {
+                canvas.text(vx(x), vy(y) - 11f, element.displayName, 14, 0xFFFFFFFF.toInt())
+            }
+        } else {
+            canvas.roundRect(vx(x - 3f), vy(y - 3f), vw(w + 6f), vh(h + 6f), radius, 0x59000000)
+            canvas.outline(
+                vx(x - 3f), vy(y - 3f), vw(w + 6f), vh(h + 6f), radius,
+                edgeColor, stroke
+            )
+            canvas.text(vx(x), vy(y) - 11f, element.displayName, 14, 0xE6A7ADBA.toInt())
+        }
+    }
+
+    if (state.dragging != null) {
+        if (!state.snapLineX.isNaN()) {
+            val gx = vx(state.snapLineX)
+            canvas.roundRect(gx - stroke * 0.5f, vy(0f), stroke, vh(sr.scaledHeight.toFloat()), 0f, azure)
+        }
+        if (!state.snapLineY.isNaN()) {
+            val gy = vy(state.snapLineY)
+            canvas.roundRect(vx(0f), gy - stroke * 0.5f, vw(sr.scaledWidth.toFloat()), stroke, 0f, azure)
+        }
+    }
+}
+
+@Composable
+private fun HudModeSwitch() {
+    val m = ClickGuiMetrics
+    var target by remember { mutableStateOf(1) }
+    ModeSwitch(
+        labels = listOf(
+            Lang.tr("oxygenui.clickgui.mode_clickgui"),
+            Lang.tr("oxygenui.clickgui.mode_hud")
+        ),
+        selected = target,
+        tags = listOf("hud:mode:clickgui", "hud:mode:hud"),
+        widths = listOf(124f, 140f),
+        onSelected = { idx -> target = idx },
+        onSlideSettled = {
+            if (target == 0) {
+                (Minecraft.getMinecraft().currentScreen as? HudEditorScreen)?.let { it.queuedClickGuiSwitch = true }
+            }
+        },
+        modifier = Modifier.offset(x = (1920f - m.MODE_SWITCH_W) * 0.5f, y = m.MODE_SWITCH_Y)
+            .width(m.MODE_SWITCH_W).height(m.MODE_SWITCH_H)
+    )
 }

@@ -5,10 +5,11 @@ import java.util.List;
 import org.oxygen.Oxygen;
 import org.oxygen.event.events.ChatEvent;
 import org.oxygen.gui.chat.ChatAnim;
-import org.oxygen.gui.clickgui.flat.FlatUi;
-import org.oxygen.module.modules.client.HUD;
+import org.oxygen.graphics.compose.VirtualCanvas;
+import org.oxygen.graphics.render2d.Canvas2D;
+import org.oxygen.managers.HudManager;
 import org.oxygen.module.modules.render.BetterChat;
-import org.oxygen.utils.render.BlurEngine;
+import org.oxygen.graphics.effects.BlurEngine;
 import com.mojang.realmsclient.gui.ChatFormatting;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.*;
@@ -48,13 +49,14 @@ public abstract class MixinGuiNewChat extends Gui {
     private int line;
 
     @Unique
-    private final FlatUi oxygen$chatUi = new FlatUi();
+    private final Canvas2D oxygen$chatCanvas = new Canvas2D();
     @Unique
     private final ChatAnim oxygen$chatVisAnim = new ChatAnim();
     @Unique
     private final ChatAnim oxygen$chatHeightAnim = new ChatAnim();
     @Unique
     private float oxygen$chatLastAlpha = 127.0F;
+
 
     @Unique
     private BetterChat oxygen$betterChat() {
@@ -73,7 +75,7 @@ public abstract class MixinGuiNewChat extends Gui {
     }
 
     @Unique
-    private float oxygen$prepareChatPanel(HUD hud, int updateCounter, int maxLines, boolean isOpen,
+    private float oxygen$prepareChatPanel(int updateCounter, int maxLines, boolean isOpen,
                                           float opacityFactor, float chatScale, int chatWidth) {
         int visible = 0;
         int maxL1 = 0;
@@ -125,7 +127,7 @@ public abstract class MixinGuiNewChat extends Gui {
         float radius = Math.min(4.5F * chatScale, Math.min(gw, drawHeightGui) * 0.5F);
         int alpha = (int) MathHelper.clamp_float(oxygen$chatLastAlpha * vis, 0.0F, 255.0F);
         if (alpha > 1) {
-            oxygen$drawChatPanel(sr, gx, gy, gw, drawHeightGui, radius, alpha << 24, hud != null && hud.getBlur());
+            oxygen$drawChatPanel(sr, gx, gy, gw, drawHeightGui, radius, alpha << 24, HudManager.isBlurEnabled());
         }
         return slideLocal;
     }
@@ -155,29 +157,20 @@ public abstract class MixinGuiNewChat extends Gui {
         if (blurred) {
             return;
         }
-        FlatUi ui = oxygen$chatUi;
-        ui.update(sr);
-        float sc = ui.getScale();
+        VirtualCanvas.Transform t = VirtualCanvas.INSTANCE.transform(sr);
+        float sc = t.getScale();
         if (sc <= 0.0F) {
             return;
         }
-        boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
-        GlStateManager.pushMatrix();
+        Canvas2D canvas = oxygen$chatCanvas;
+        canvas.begin(sr);
         try {
-            this.mc.entityRenderer.setupOverlayRendering();
-            GlStateManager.translate(ui.getOriginX(), ui.getOriginY(), 0.0F);
-            GlStateManager.scale(sc, sc, 1.0F);
-            GlStateManager.disableDepth();
-            GlStateManager.enableBlend();
-            GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
-            ui.drawRoundedRect(ui.toVirtualX(gx), ui.toVirtualY(gy), gw / sc, gh / sc, radius / sc, argb);
+            float vx = (gx - t.getOriginX()) / sc;
+            float vy = (gy - t.getOriginY()) / sc;
+            canvas.roundRect(vx, vy, gw / sc, gh / sc, radius / sc, argb);
+            canvas.flush();
         } finally {
-            ui.clearScissor();
-            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-            if (depth) GlStateManager.enableDepth(); else GlStateManager.disableDepth();
-            if (blend) GlStateManager.enableBlend(); else GlStateManager.disableBlend();
-            GlStateManager.popMatrix();
+            canvas.end();
         }
     }
 
@@ -186,6 +179,7 @@ public abstract class MixinGuiNewChat extends Gui {
 
     /**
      * @author Liuli
+     * @reason
      */
     @Overwrite
     public void printChatMessage(IChatComponent chatComponent) {
@@ -231,10 +225,10 @@ public abstract class MixinGuiNewChat extends Gui {
 
 	/**
      * @author Rainbow
+     * @reason
      */
 	@Overwrite
 	public void drawChat(int p_146230_1_) {
-        final HUD hud = (HUD) Oxygen.INSTANCE.moduleManager.getModule("HUD");
         final BetterChat chat = oxygen$betterChat();
 
         if (this.mc.gameSettings.chatVisibility == EntityPlayer.EnumChatVisibility.HIDDEN) {
@@ -259,7 +253,7 @@ public abstract class MixinGuiNewChat extends Gui {
 
         float slideLocal = 0.0F;
         if (roundedChat) {
-            slideLocal = oxygen$prepareChatPanel(hud, p_146230_1_, i, flag, f, f1, l);
+            slideLocal = oxygen$prepareChatPanel(p_146230_1_, i, flag, f, f1, l);
         }
 
         GlStateManager.pushMatrix();

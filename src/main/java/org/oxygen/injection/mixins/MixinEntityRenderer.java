@@ -1,6 +1,7 @@
 package org.oxygen.injection.mixins;
 
 import org.oxygen.event.events.Render3DEvent;
+import org.oxygen.graphics.render3d.WorldRenderer3D;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -39,7 +40,12 @@ public abstract class MixinEntityRenderer {
 
 	@Inject(method = "renderWorldPass", at = {@At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;disableFog()V", shift = At.Shift.AFTER) })
 	private void eventRender3D(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
-		new Render3DEvent(partialTicks).call();
+		WorldRenderer3D.beginWorld(partialTicks);
+		try {
+			new Render3DEvent(partialTicks).call();
+		} finally {
+			WorldRenderer3D.endWorld();
+		}
 		GL11.glColor3f(1.0F, 1.0F, 1.0F);
 	}
 

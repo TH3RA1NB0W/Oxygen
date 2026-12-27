@@ -10,18 +10,17 @@ import java.util.*
 object InvUtils {
     private val mc: Minecraft = Minecraft.getMinecraft()
 
+    /** First empty hotbar slot (0..8), or -1 when the hotbar is full. */
     fun findEmptySlot(): Int {
-        for (i in 0..7) {
+        for (i in 0..8) {
             if (mc.thePlayer.inventory.mainInventory[i] == null) return i
         }
-
-        return mc.thePlayer.inventory.currentItem + (if (mc.thePlayer.inventory.getCurrentItem() == null) 0 else (if (mc.thePlayer.inventory.currentItem < 8) 4 else -1))
+        return -1
     }
 
-    // TODO: AutoPot refill always put potions on slot 1, bugs here?
+    /** [priority] if it is an empty hotbar slot, otherwise the first empty hotbar slot; -1 if none. */
     fun findEmptySlot(priority: Int): Int {
-        if (mc.thePlayer.inventory.mainInventory[priority] == null) return priority
-
+        if (priority in 0..8 && mc.thePlayer.inventory.mainInventory[priority] == null) return priority
         return findEmptySlot()
     }
 
@@ -69,7 +68,7 @@ object InvUtils {
     val allInventoryContent: MutableList<ItemStack>
         get() {
             val result: MutableList<ItemStack> = ArrayList<ItemStack>()
-            result.addAll(listOf<ItemStack>(*mc.thePlayer.inventory.mainInventory).subList(0, 35))
+            result.addAll(listOf<ItemStack>(*mc.thePlayer.inventory.mainInventory).subList(0, 36))
             for (i in 0..3) {
                 result.add(mc.thePlayer.inventory.armorItemInSlot(i))
             }
@@ -79,7 +78,7 @@ object InvUtils {
     val inventoryContent: MutableList<ItemStack>
         get() {
             val result = ArrayList<ItemStack>()
-            result.addAll(listOf<ItemStack>(*mc.thePlayer.inventory.mainInventory).subList(9, 35))
+            result.addAll(listOf<ItemStack>(*mc.thePlayer.inventory.mainInventory).subList(9, 36))
             return result
         }
 
@@ -123,10 +122,8 @@ object InvUtils {
     }
 
     fun hasWeapon(): Boolean {
-        if (mc.thePlayer.inventory.getCurrentItem() != null) return false
-
-        return (mc.thePlayer.inventory.getCurrentItem()
-            .getItem() is ItemAxe) || (mc.thePlayer.inventory.getCurrentItem().getItem() is ItemSword)
+        val item = mc.thePlayer?.inventory?.getCurrentItem()?.item ?: return false
+        return item is ItemAxe || item is ItemSword
     }
 
     val isHeldingSword: Boolean

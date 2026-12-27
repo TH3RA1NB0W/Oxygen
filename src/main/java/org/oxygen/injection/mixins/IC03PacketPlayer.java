@@ -10,6 +10,9 @@ public interface IC03PacketPlayer {
     @Accessor("x")
     void oxygen$setX(double value);
 
+    @Accessor("y")
+    void oxygen$setY(double value);
+
     @Accessor("z")
     void oxygen$setZ(double value);
 }

@@ -1,6 +1,13 @@
 package org.oxygen.module.setting
 
 import org.apache.logging.log4j.LogManager
+import org.oxygen.module.setting.settings.BooleanSetting
+import org.oxygen.module.setting.settings.ColorSetting
+import org.oxygen.module.setting.settings.ItemSetting
+import org.oxygen.module.setting.settings.ListSetting
+import org.oxygen.module.setting.settings.ModeSetting
+import org.oxygen.module.setting.settings.NumberSetting
+import org.oxygen.module.setting.settings.TextSetting
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
@@ -67,27 +74,27 @@ abstract class Setting<V>(
         writeValue(value)
     }
 
-    fun getBooleanValue(): BooleanValue? {
-        return this as? BooleanValue
+    fun getBooleanSetting(): BooleanSetting? {
+        return this as? BooleanSetting
     }
 
-    fun getNumberValue(): NumberValue? {
-        return this as? NumberValue
+    fun getNumberSetting(): NumberSetting? {
+        return this as? NumberSetting
     }
 
-    fun getModeValue(): ModeValue? {
-        return if (this is ModeValue) {
+    fun getModeSetting(): ModeSetting? {
+        return if (this is ModeSetting) {
             this
         } else null
     }
 
-    fun getTextValue(): TextSetting? = this as? TextSetting
+    fun getTextSetting(): TextSetting? = this as? TextSetting
 
-    fun getColorValue(): ColorSetting? = this as? ColorSetting
+    fun getColorSetting(): ColorSetting? = this as? ColorSetting
 
-    fun getItemValue(): ItemSetting? = this as? ItemSetting
+    fun getItemSetting(): ItemSetting? = this as? ItemSetting
 
-    fun getListValue(): ListValue? = this as? ListValue
+    fun getListSetting(): ListSetting? = this as? ListSetting
 
     private companion object {
         val LOGGER = LogManager.getLogger("Oxygen")

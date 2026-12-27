@@ -38,29 +38,68 @@ object ItemNeeds {
         val autoSword = mm.getModule(AutoSword::class.java)
         if (item is ItemSword && autoSword?.toggle == true) {
             val asword = autoSword as AutoSword
-            var best = 0.0
+            var bestScore = -1.0
+            var bestHealthy = false
+            var bestDurability = -1f
+            var hasBest = false
             for (i in 0..35) {
                 val inv = player.inventory.mainInventory[i] ?: continue
-                if (inv.item is ItemSword) best = maxOf(best, asword.getScoreForSword(inv))
+                if (inv.item !is ItemSword) continue
+                val score = asword.getScoreForSword(inv)
+                val durability = InvUtils.getDurabilityRatio(inv)
+                val healthy = durability >= DURABILITY_FLOOR
+                if (!hasBest || beats(score, healthy, durability, bestScore, bestHealthy, bestDurability)) {
+                    hasBest = true
+                    bestScore = score
+                    bestHealthy = healthy
+                    bestDurability = durability
+                }
             }
-            if (asword.getScoreForSword(stack) > best) return true
+            val score = asword.getScoreForSword(stack)
+            val durability = InvUtils.getDurabilityRatio(stack)
+            if (!hasBest || beats(score, durability >= DURABILITY_FLOOR, durability, bestScore, bestHealthy, bestDurability)) {
+                return true
+            }
         }
 
         val autoArmor = mm.getModule(AutoArmor::class.java)
         if (item is ItemArmor && autoArmor?.toggle == true) {
             val worn = player.inventory.armorItemInSlot(3 - item.armorType)
-            if (InvUtils.getArmorScore(stack) > InvUtils.getArmorScore(worn)) return true
+            var best = InvUtils.getArmorScore(worn)
+            for (i in 0..35) {
+                val inv = player.inventory.mainInventory[i] ?: continue
+                val armor = inv.item as? ItemArmor ?: continue
+                if (armor.armorType != item.armorType) continue
+                best = maxOf(best, InvUtils.getArmorScore(inv))
+            }
+            if (InvUtils.getArmorScore(stack) > best) return true
         }
 
         val autoTool = mm.getModule(AutoTool::class.java)
         if (item is ItemTool && autoTool?.toggle == true) {
-            val effect = InvUtils.getToolEffect(stack)
-            var best = 0f
+            var bestEffect = -1f
+            var bestHealthy = false
+            var bestDurability = -1f
+            var hasBest = false
             for (i in 0..35) {
                 val inv = player.inventory.mainInventory[i] ?: continue
-                if (sameToolType(inv.item, item)) best = maxOf(best, InvUtils.getToolEffect(inv))
+                if (!sameToolType(inv.item, item)) continue
+                val effect = InvUtils.getToolEffect(inv)
+                val durability = InvUtils.getDurabilityRatio(inv)
+                val healthy = durability >= DURABILITY_FLOOR
+                if (!hasBest || beats(effect.toDouble(), healthy, durability, bestEffect.toDouble(), bestHealthy, bestDurability)) {
+                    hasBest = true
+                    bestEffect = effect
+                    bestHealthy = healthy
+                    bestDurability = durability
+                }
             }
-            if (effect > best) return true
+            val effect = InvUtils.getToolEffect(stack)
+            val durability = InvUtils.getDurabilityRatio(stack)
+            if (!hasBest || beats(effect.toDouble(), durability >= DURABILITY_FLOOR, durability,
+                    bestEffect.toDouble(), bestHealthy, bestDurability)) {
+                return true
+            }
         }
 
         val autoPot = mm.getModule(AutoPot::class.java)
@@ -70,10 +109,21 @@ object ItemNeeds {
 
         val invManager = mm.getModule(InvManager::class.java)
         if (invManager?.toggle == true) {
-            if ((invManager as InvManager).isNeeded(stack)) return true
+            if ((invManager as InvManager).wants(stack)) return true
         }
 
         return false
+    }
+
+    private const val DURABILITY_FLOOR = 0.1f
+
+    private fun beats(
+        score: Double, healthy: Boolean, durability: Float,
+        otherScore: Double, otherHealthy: Boolean, otherDurability: Float
+    ): Boolean {
+        if (score != otherScore) return score > otherScore
+        if (healthy != otherHealthy) return healthy
+        return durability > otherDurability
     }
 
     private fun sameToolType(a: Item?, b: Item?): Boolean = when (a) {

@@ -1,95 +1,114 @@
 # AGENTS.md
 
-## 开发前的强制检查
+## 致命问题（改动前必看）
 
-1. 先查看 `git status --short`（若当前目录是 git 仓库），不得覆盖或回滚不属于本次任务的改动。
-2. 先确认构建环境：本项目是 Minecraft 1.8.9 Forge 客户端（ForgeGradle 1.8.9 + Gradle 6.9.1 + MCP `stable_22`），**只能用 JDK 8 构建**。命令行统一使用 `gradlew-jdk8.cmd`，不要改系统 `JAVA_HOME`。
-3. 涉及 Minecraft 类、方法、字段、渲染流程、网络包或 Mixin 目标时，必须以 1.8.9 MCP `stable_22` 映射下的真实源码/反编译结果为准（IDE 反编译依赖 jar，或使用本机已有的 1.8.9 反编译源码）。不得根据记忆或高版本 API 猜测方法签名、调用时机或线程约束。
-4. 修改构建、Mixin、资源加载、打包结构前，先读 `build.gradle` 与 `README.md` 中对应段落；里面的 `seedAssets`、refmap 生成、`reobfShadowJar`、`META-INF/jar` 嵌套依赖处理都是已验证的修复，不要顺手删除或“简化”。
-5. 修改架构、配置格式、事件顺序、渲染约定或公共 API 时，同步更新受影响的代码与 `README.md` / `README_EN.md`（默认中文，英文版保持同步）。
-6. Git 操作边界：除非用户明确要求，**不要主动执行 `git add` / `git commit` / `git push` 或创建提交记录**；完成改动后保留工作区并汇报即可。
+- **`-ea` 进世界必崩**：Forge 1.8.9 + Netty 4.0.23 的 `EmbeddedChannel.writeOutbound()` 内含 `assert future.isDone()`，开启断言时进世界会在 `FMLNetworkHandler.makeEntitySpawnAdjustment` 抛 `AssertionError`（`EmbeddedChannel.java:203`）。`build.gradle.kts` 的 `loom.runConfigs`、`runDevClient` 与 `.idea/runConfigurations/Minecraft_{Client,Server}.xml` 已加入 `-da:io.netty...`；重新生成运行配置或调试时不得丢失该参数。
+- **共享 `ui_oxygen` shader 生命周期**：所有 GLSL program 统一经 `ShaderManager`/具体 Shader 对象管理；`Renderer2D.dispose()` 只能删除自己的 VBO 并清空实例引用，**绝不能调用 `UiShader.release()` / `ShaderManager.release("ui_oxygen")`**。`ui_oxygen` 被 HUD 的 `Canvas2D`、聊天面板与多个 Compose 宿主共享，任一 Compose 屏关闭时删除 program 会让其它持有旧 `GlShader` 的渲染器在随后世界渲染中每帧刷 `GL_INVALID_VALUE (1281) @ Post render`。
+- **Mixin 类内不要声明并直接引用静态内部类**：Mixin 会把它识别为 mixin 类并抛 `NoClassDefFoundError: ... is a mixin class and cannot be referenced directly`；辅助类放到普通包中。
+- **原版状态栏替换**：`NativeStatusHud` 为 `HudElement("status", ...)`，通过 Forge `RenderGameOverlayEvent.Pre` 取消 `HEALTH/FOOD/EXPERIENCE/ARMOR/AIR/HEALTHMOUNT/JUMPBAR`；**不要取消 Forge 的 `HOTBAR` Pre**——那会跳过原版 `GuiIngame.renderTooltip`，连带使 `Render2DEvent`/`RenderGuiEvent` 不触发、全部自绘 HUD 消失。物品栏由 `MixinGuiIngame` 在 `renderTooltip` HEAD 取消并在取消前手动派发 `RenderGuiEvent`。Forge 监听用 `@SubscribeEvent` 并注册到 `MinecraftForge.EVENT_BUS`（见 `Oxygen.registerEvent`），不要与模块的 `@EventTarget` 混淆。
+- **Mixin 注册与资源**：Mixin 必须写在 `src/main/java`；新增 Mixin 必须注册到 `src/main/resources/mixins.oxygen.json`，编译后确认 `build/classes/java/main/mixins.oxygen.refmap.json` 生成。AT 文件为 `src/main/resources/oxygen_at.cfg`（`processResources` 输出 `META-INF/oxygen_at.cfg`），新增条目必须用 SRG 名（`field_xxx` / `func_xxx`）或未混淆的 Forge 成员名，MCP 名无效。资源只放 `src/main/resources/assets/oxygen/`，`ResourceLocation` 域统一用 `oxygen`，shader/字体等 classpath 路径为 `/assets/oxygen/...`。
 
-## 构建与验证
+## 构建与运行
 
-项目常用命令（在项目根目录）：
+- 环境：Minecraft 1.8.9 Forge 客户端（Gradle 8.14.9 + Architectury Loom 0.10.0.5 + Kotlin 2.0.21 + MCP `stable_22` + Mixin 0.7.11）。Gradle 守护进程用 JDK 17 启动、编译/运行用 JDK 8 toolchain，统一通过 `gradlew-jdk8.cmd` 执行，不要改系统 `JAVA_HOME`。
+- 常用命令（项目根目录）：
+  ```shell
+  gradlew-jdk8.cmd compileKotlin compileJava   # 改代码后的最低验证
+  gradlew-jdk8.cmd build                       # 完整构建，产物 build/libs/Oxygen-<version>.jar
+  gradlew-jdk8.cmd runClient                   # 本地启动客户端
+  ```
+- `runClient` 实际映射到 `runDevClient`（`build.gradle.kts` 的 `afterEvaluate` 普通 `JavaExec` workaround，替代 Loom 0.10.0.5 在 Gradle 8.x 下不可用的 `RunGameTask`）；`remapJar` 已移除 Loom 默认 `copy` 动作以免输出被覆盖成空 jar。两处 workaround 不要删除。
+- 打包：`build/libs/Oxygen-<version>.jar` 为已 remap 的发布包（`-dev.jar` 不要分发）。Mixin 0.7.11 摊平进主 jar；`kotlin-stdlib`、`javassist`、`annotations`、Compose runtime 及 `kotlinx-coroutines-core-jvm` 等放 `META-INF/jar/`，由 `NestedJarLoader` 解到 `config/oxygen/libs/`。**打包后确认 `META-INF/jar/kotlinx-coroutines-core-jvm-<ver>.jar` 存在**，缺失会在真实启动器加载 prod jar 时于 `ComposeHost.<init>` 抛 `NoClassDefFoundError`；`nested` 不要按 module 排除 `kotlinx-coroutines-core`。
+- Compose 依赖：仅 `org.jetbrains.compose.runtime:runtime-desktop:1.7.3` + Kotlin 2.0.21 Compose 编译器插件，不带 `ui`/`foundation`/Skiko。
+- 涉及 Mixin / 渲染 / 资源 / 构建 / 启动流程的改动，至少跑 `gradlew-jdk8.cmd build` 或 `runClient` 确认进游戏不崩。
+- `src/main/kotlin/org/oxygen/gate/` 仅保留 `GlProbe`、`Render3DTest`、`WorldBlurProbe` 三个诊断工具源码；所有 gate 启动入口已移除，需要时手动临时接线。`OXYGEN_WIDTH`/`OXYGEN_HEIGHT`/`OXYGEN_FULLSCREEN` 仍可临时改窗口大小。
 
-```shell
-gradlew-jdk8.cmd compileKotlin compileJava      # 改代码后的最低验证
-gradlew-jdk8.cmd build                          # 完整构建（触发 reobfShadowJar）
-gradlew-jdk8.cmd runClient                      # 本地启动客户端
-```
+## 基础设施用法
 
-- 构建产物为单个 jar，第三方库以独立 jar 放在 `META-INF/jar/` 下，不摊平、不改包名。
-- `kapt` 任务被显式禁用：**Mixin 类必须写在 `src/main/java`**，由 `compileJava` 的注解处理器生成 `mixins.oxygen.refmap.json`；不要在 Kotlin 里写 `@Mixin`。
-- 新增 Mixin 类后必须注册到 `src/main/resources/mixins.oxygen.json`，并重新编译确认 refmap 生成成功。
-- 资源根路径统一为 `src/main/resources/assets/oxygen/`（下含 `fonts/`、`mainmenu/`、`lang/`、`shaders/`）。不要再往 `assets/minecraft/` 下放任何资源；`ResourceLocation` 一律用 `new ResourceLocation("oxygen", "<path>")`（域 `oxygen`，不要用默认的 `minecraft` 域），直接读 classpath 流时用 `/assets/oxygen/...`。
-- 涉及 Mixin / 渲染 / 启动流程的改动，至少跑一次 `runClient` 验证进游戏不崩。
+- **2D 绘制**：`FlatUi` 已删除；界面/HUD/ESP/Nametags 统一走 `Canvas2D` + `Renderer2D`（`graphics/render2d`，1920×1080 虚拟画布；逻辑坐标用 `VirtualCanvas.transform(sr)` 换算）与 `BlurEngine`/`BackdropBlur`（`graphics/effects`，`panel(x,y,w,h).round(r).tint(argb).draw()`；旧 `utils.render.BlurEngine` 仅 Kotlin typealias 兼容）。圆角/描边/柔光用 `Canvas2D.roundRect/outline/shadow`，物品/方块图标用 `IconBridge.drawItem/drawBlock`，自定义贴图用 `Canvas2D.texture`（先加载纹理再取 `glTextureId`）。HUD 在标准 GUI 坐标下绘制，不要依赖外层遗留 `translate/scale`。
+- **着色器**：GLSL 资源在 `/assets/oxygen/shaders/`（UTF-8，注释保持 ASCII），程序由 `ShaderManager.acquire(Definition)` 缓存/失败抑制，具体效果用 `BlurShader`/`GlowShader`/`UiShader`/`SlugTextShader`/`SlugRasterShader` 对象设置 uniform，业务代码不直接 `glCreateShader/glLinkProgram`。
+- **字体/图标**：`graphics/text` + `Oxygen.fontmanager` 为 SLUG 单管线字体渲染（Legacy AWT 位图与 `FontBackend`/`TextShaping` 开关已移除，AWT 负责 `layoutGlyphVector` 整形与轮廓提取）；缺字/未就绪显示占位或跳过，不要再加回位图回退；`TextBridge` 对接 2D 管线（`Oxygen.start` 注入字体数据源，`graphics` 内不要引用 `managers`）；Compose 图标统一用 `gui/icons/OxygenIcons.kt`（`icons.ttf`）。
+- **Compose UI**：`org.oxygen.graphics.compose` 提供自研节点布局/输入（`Box/Column/Row/Spacer/Text/Canvas`、`Modifier`、`ComposeHost`、`ComposeScreen`），组件与主题在 `gui/components`、`gui/theme`，设置绑定在 `gui/settings`。重组/布局/绘制必须全部在主渲染线程同步完成；`ComposeScreen` 在 `onGuiClosed` 释放宿主并支持同一实例再次 `initGui` 重建（单例屏如 `ClickGui.gui` 依赖此机制），不要绕过它手动复用已 dispose 的 host。设置值改动后调用 `controller.changed()`（`Setting.value` 非 snapshot）。
+- **HUD 子系统**：HUD 组件是 `gui/hud/elements` 下的独立 `HudElement`（`SettingHost`）对象，不归属 Module；内置组件只在 `HudManager.ensureDefaults()` 注册，`HudManager` 经 `Oxygen.registerEvent` 注册到 `EventManager` 派发绘制/点击事件；元素 `id` 是 `HUD.json` 持久化键，需保持稳定。HUD 编辑器/配置面板是 `gui/hud/HudEditorScreen` + `HudEditorPanel`，布局/显隐/设置由 `HudConfig` 持久化。
+- **3D 渲染**：走 `graphics/render3d`（`WorldRenderer3D`、`WorldToScreen`，坐标为相机相对坐标）与 `graphics/effects/BlurEngine`，新增效果不要直接手写旧式立即模式 GL。
+- **文件与语言**：配置文件通过 `FileManager`/`FileConfig` 管理并注册到 `FileManager`（`Oxygen.filemanager.save<T>()`）；面向玩家的文本走 `Lang.tr(key)`，同时补充 `zh_cn.lang` 与 `en_us.lang`。
 
-## 源码布局与分层边界
+## 模块与设置编写约定
 
-- `src/main/java`：仅放 `.java`（Mixin、部分工具类、部分旧模块）。
-- `src/main/kotlin`：仅放 `.kt`（大部分模块、GUI、字体、HUD 元素、事件系统）。两个目录都挂到 main 源集；Kotlin 编译时包含 `src/main/java` 以便混合引用。
-- 包根 `org.oxygen`：
-  - `module/modules/<category>`：功能模块，按 `Combat / Movement / Render / Player / World / Client` 分类；新模块需要在 `ModuleManager` 对应注释段中 `addModule(...)` 注册，并在语言文件新增 `clickgui.module.<模块名>.desc`（`FlatModuleInfo.describe` 按 key 查表，缺省回退 `clickgui.module.fallback`，不要在 Kotlin 中硬编码介绍）。
-  - `event`：事件总线 `EventManager` 与 `Event` 子类；处理器用 `@EventTarget`，按参数类型推断事件，优先级 `LOW(0) < MEDIUM(1) < HIGH(2)`（数值小的先分发）。`Event.call()` 会捕获单个处理器异常并打印堆栈，别让异常每 tick 刷屏。
-  - `injection/mixins`：Mixin 类；`injection/interfaces`：Accessor/Invoker 接口。
-  - `utils/rotation/RotationManager`：静默服务器旋转/渲染旋转/输入重映射的唯一入口，模块不要直接改 `player.rotationYaw` 发给服务端。
-  - `utils/render/BlurEngine`：HUD 模糊/发光引擎；`gui/clickgui/flat/FlatUi`：扁平 UI 形状与圆角绘制；`gui/font` + `fontmanager`：字体渲染。
-  - `utils/MinecraftWrapper`：集中访问 Minecraft 单例与 `player / world / connection / gameMode / hitResult / cameraEntity / currentScreen / isInGame / isInWorld`；`utils/MinecraftContext` 是它的接口封装，`Module` 已实现该接口。模块内直接用 `player ?: return`、`if (!inGame) return`，不要再写 `mc.thePlayer != null`、`mc.theWorld != null` 或反复调用 `Minecraft.getMinecraft()`；非 Module 类使用 `MinecraftWrapper`（Java 侧 `MinecraftWrapper.getPlayer()`、`MinecraftWrapper.isInGame()`）。
-  - `utils/Lang`：所有面向玩家的文本走 `Lang.tr(key)` / `Lang.tr(key, args)`，禁止在代码中硬编码中文或英文文案。内置语言文件为 `src/main/resources/assets/oxygen/lang/zh_cn.lang` 与 `en_us.lang`（`zh*` 用中文、`en*` 用英文）；其它语言首次使用时在配置目录 `lang/<locale>.lang` 生成空白模板，用户填写的非空值生效，空值/缺失回退英文。新增文本必须同时补充中英文 key。
-  - `file/files`：`Module.json`（非 Client 模块）、`clientsetting.json`（`Category.Client` 模块，`ClientConfig`，首次生成会从旧 `Module.json` 迁移 Client 分类）、`HUD.json`、`Accounts.json` 均通过 `managers/FileManager` 管理。统一使用 `FileManager.file / dir / langDir / fontDir / headCacheDir / readText / writeText` 定位和读写客户端目录（`Oxygen-1.8.9/`）；配置文件继承 `FileConfig` 并注册到 `FileManager`，保存用 `Oxygen.filemanager.save<T>()`，不要在业务代码里自己拼 `FileManager.path` 或另写 append 写文件逻辑。
-  - `command`：`CommandManager` 注册命令，`CommandParser` 在主线程同步解析（没有事件线程池）；命令分为 `RawCommand` / `SimpleCommand` / `MultiLevelCommand`（`@SubCommand` 方法，参数支持字符串/数值/布尔），提示与帮助通过 `Lang` 翻译；命令内修改设置/按键后调用 `saveModuleConfig(module)` 立即保存对应配置。
-  - `managers/AccountManager`：账户管理持久化到 `Accounts.json`；启动器通过 `mc.session` 传入的账户只在内存中作为临时 `sessionAccount` 展示为当前账户，不写入配置文件；只有用户手动切换/增删账户才更新 `current` 并保存。
-  - `gui/accounts/AccountsScreen` 与 `gui/mainmenu/MainMenu` 的文本同样全部走 `Lang`；账户/菜单新增文案需补中英文 key。
-  - `module/modules/client/Client`：客户端设置模块（`noSetEnable`）；`CustomFont` 是单选 `ListValue`（`Default` + `<客户端目录>/Font` 下的 `.ttf/.otf` 文件名），进入 ClickGui 或选中 Client 模块时后台线程扫描并更新列表框；选择 `Default` 使用内置 `MiSans-Medium.ttf`，自定义字体加载失败也回退内置字体；切换后通过 `FontManager.revision` 让 `FlatUi` / `MainMenu` 的字体缓存自动重建。
-- 模组代码不得依赖 `run/` 下的个人配置；不得把调试开关、硬编码服务器账号等写入源码。
+- 模块放在 `module/modules/<category>`（`Combat / Movement / Render / Player / World`，客户端设置在 `module/modules/client` 且 `category = Category.ClientSetting`），继承 `Module` 并用 `@ModuleInfo(name = "...", category = Category.X)` 声明；新模块必须在 `ModuleManager.loadModules()` 中 `addModule(...)` 注册。
+- 模块介绍写在语言文件 `clickgui.module.<模块名>.desc`（缺省回落 `clickgui.module.fallback`，由 `ClickGuiPanels.describeModule` / ClientSettingPage 查表），`zh_cn.lang` 与 `en_us.lang` 同时补充，不要在 Kotlin 中硬编码介绍或玩家可见文案。
+- 不要绕开 `Module.toggle` 的 setter：它负责 `onEnable/onDisable`、`EventManager.register/unregister`、子模式同步和配置自动保存（`noSetEnable` 模块不参与开关键盘切换）；运行期启用/停用模块统一写 `toggle = true/false`。
+- 设置通过 `SettingHost` 的类型化构建器声明：`booleanSetting / numberSetting / modeSetting / listSetting / textSetting / colorSetting / itemSetting`（实现在 `module/setting/settings`），支持 `visible`（`Setting.Visibility`）与 `onChanged` 回调。用 `by modeSetting(...)` 委托时读到的直接是裸值（`String/Double/Boolean/Int/List<String>/List<ItemStack>`），不要再写 `.value`；非委托声明（`val mode = modeSetting(...)`）或 `gui/settings` 绑定层用 `.value` 读写。
+- 设置按 `name` 持久化：普通模块写 `<profile>/Module.json`，`Category.ClientSetting` 模块写 `clientsetting.json`（`ClientConfig`，目录内无该文件时回退读旧 `Module.json`）。重命名/删除设置会让旧值静默失效（未知键忽略，缺失/非法值回落默认），能保留旧名、默认值和声明顺序就不要改；确需改名要在提交/说明里注明兼容影响。
+- 持久化时机：`Module.toggle` setter 自动保存对应配置；ClickGui 在 `onGuiClosed` 统一保存 `ModuleConfig`/`ClientConfig`；命令等修改设置后调用 `Command.saveModuleConfig(module)` 立即保存；HUD 设置由 `HudManager` 保存 `HudConfig`。统一走 `Oxygen.filemanager.save<T>()`，不要自己拼路径或写文件。
+- 取值校验（`Setting.isValid/checkedValue`）：运行期写入非法值会回落默认值并打 warn 日志——`NumberSetting` 运行时要求有限且在 `[min, max]`，但配置加载（`SettingJson` → `setFromConfig`）会把有限的越界值夹取到范围内、仅 NaN/∞ 回落默认；`ModeSetting` 大小写不敏感匹配并规范为选项中的写法，非法值回落默认；`ListSetting` 单选恒保留 1 项（空则选第一项）、多选过滤未知项并去重；`TextSetting` 超过 `maxLength` 回落默认；`ColorSetting` 不允许 alpha 时强制不透明。新增设置类型要同时接入 `SettingJson`、`gui/settings` 绑定层与 `SettingHost` 构建器。
+- 可选设置显示条件用 `Setting.Visibility { 条件 }` 或 `Setting.addVisibility { ... }`（多个条件需全部满足）；条件与 `onChanged` 中只读已初始化的属性，避免构造期 NPE。
+- `SubModes` 不强制使用：模式少（2~3 个且逻辑简单）时继续用普通 `modeSetting` + 同一 `Module` 内分支；只有模式多且各模式带独立设置/事件逻辑、堆在一个 `Module` 里明显臃肿时，才用 `Module.setSubModes(defaultModeName, arrayOf(...), modeName = "Mode")` + `SubMode` 拆分（`Fly` 为参考示例）。
+- 使用 `setSubModes` 时：子模式内用构建器声明的设置会自动并入 `module.settings` 并附加“当前模式被选中”的可见性；设置名在整个模块内大小写不敏感唯一，且不能与模式项名同名（否则 `require` 抛错）；拆分已有模块必须保留原设置名、默认值与顺序以兼容 `Module.json`。
+- 子模式生命周期由 `Module` 管理：`toggle` setter 与 `UpdateEvent` 触发 `syncSubMode()`，自动调用 `onEnable/onDisable` 并 `EventManager.register/unregister`；不要在模块里手动注册子模式或自行维护 `activeSubMode`。
+- 会抢占旋转、挖掘、背包点击或物品交互的模块要主动避让：`KillAura` 开启且 `KillAura.target != null`，或 `Scaffold` 开启且 `Scaffold.isBridging()` 时暂停自身动作并清理状态（`ChestAura`、`BlockBreaker` 的 `shouldYield()` 为参考）。让位时中断进行中的动作、释放旋转申请（`RotationManager.release()` 或不再续期）、清理残留目标；`setRotations` 的 `holdTicks` 不宜过长，避免让位后朝向残留。
+- 涉及容器窗口点击的模块统一经 `InventoryActionLock` 协调：`canAct(this)` 通过后才操作，操作后 `markAction(this)`，模块 `onDisable` 时 `clearOwner(this)`；同一 tick 只允许一个模块操作背包窗口。
+- 跨模块共享判定（物品需求、盔甲/剑评分、目标过滤等）抽到 `utils` 公共方法，不要在多个模块各写一套阈值。
 
-## 模块与设置约定
+## 事件、线程与 RotationManager
 
-- 模块继承 `Module`，用 `@ModuleInfo(name = "...", category = Category.X)` 声明；`toggle` setter 会触发配置保存、`onEnable/onDisable` 和事件注册/注销，不要在别处绕开。
-- 设置通过 `by setting(BooleanValue/NumberValue/ModeValue/TextSetting/ColorSetting/ItemSetting/ListValue(...))` 声明；**委托属性拿到的是裸值**（`String`/`Double`/`Boolean`/`List<String>`），读写不要写 `.value`；非委托声明则用 `.value`。
-- `ListValue` 支持 `ListSelectionMode.SINGLE`（单选）与 `MULTIPLE`（多选），配置中保存为字符串数组；ClickGui 使用 `FlatListCard` 列表框组件（`FlatSettingsPanel` 已接入，overlay 支持滚轮）。`Demo` 模块中有单选/多选示例。
-- 设置按 `name` 持久化到 `Module.json`（`Category.Client` 模块持久化到 `clientsetting.json`）。重命名/删除设置会让旧配置静默失效（未知键被忽略，新键回落默认值）；能保留旧名字就保留，确需改名要在说明里注明。
-- `NumberValue` 越界/NaN 会回落到默认值；`ModeValue` 不在选项列表会回落默认值，注意大小写不敏感匹配与规范写法。
-- 可选设置用 `Setting.Visibility { 条件 }` 控制显示，条件里只能读已初始化的属性；`Setting.addVisibility` 可追加组合条件（全部满足才显示）。
-- `SubModes` 不强制使用：模式较少（2~3 个且逻辑简单）的模块继续用普通 `ModeValue` + 同一 `Module` 内按模式分支即可；只有当模式数量多、各模式带独立设置/事件逻辑，继续堆在单个 `Module` 文件中会造成明显臃肿时，才用 `setSubModes` + `SubMode` 拆分（`Fly` 为参考示例）。
-- 使用拆分时：`Module.setSubModes(defaultModeName, subModeList, modeName = "Mode")`，子模式内用 `by setting(...)` 声明私有设置，模块会自动并入 `module.settings` 并附加“当前选中该子模式”的可见性；模式切换项的名称默认为 `Mode`，可通过第三参数自定义。
-- 子模式设置名在整个模块内必须唯一（大小写不敏感），且不能与 `modeName` 同名；拆分已有模块时必须保留原设置名、默认值与顺序以兼容 `Module.json`。
-- 子模式的生命周期由 `Module.activeSubMode` / `syncSubMode()` 自动管理（`UpdateEvent` 与 `toggle` setter 内触发 `onEnable/onDisable` 和 `EventManager.register/unregister`），不要在模块里手动注册子模式；`EventManager.register` 会沿类继承链扫描 `@EventTarget`，`Event.call` 会跳过派发过程中被注销的处理器。
-- 会抢占旋转、发送挖掘/背包点击/物品交互的模块要主动避让：`KillAura` 开启且 `KillAura.target != null` 时，以及 `Scaffold` 开启且 `Scaffold.isBridging()` 时，暂停自身动作并清理状态（`ChestAura`、`BlockBreaker` 的 `shouldYield()` 为参考）。让位时要中断进行中的动作、恢复静默槽位、清理残留目标；旋转 `holdTicks` 不宜过长，避免让位后朝向残留。
-- 涉及背包点击的模块统一通过 `InventoryActionLock` 协调：同一 tick 只允许一个模块操作背包窗口；窗口操作后调用 `markAction(this)`，模块禁用时 `clearOwner(this)`。
-- 跨模块共享判定（如物品需求、盔甲/剑评分）抽到 `utils` 或公共方法，避免多个模块各写一套阈值导致行为不一致。
+### 事件清单（均在对应 Mixin 调用点同步分发）
 
-## 事件、线程与渲染约束
+- 事件总线 `EventManager`：处理器用 `@EventTarget` 标注、单参数为 `Event` 子类；`register` 会沿类继承链扫描，按事件类型与优先级 `LOW(0) < MEDIUM(1) < HIGH(2)`（数值小的先执行）排序；`Event.call()` 会快照监听器、跳过派发过程中被注销的处理器并捕获单个处理器异常打印堆栈——不要让处理器异常每 tick 刷屏，也不要在处理器里做重活。
+- `UpdateEvent`：`EntityPlayerSP.onUpdate` HEAD（客户端主线程，tick 开始、移动计算之前）。
+- `MotionEvent PRE/POST`：`EntityPlayerSP.onUpdateWalkingPlayer`（`@Overwrite`）中，C03 发包前后；`PRE` 的 `yaw/pitch/x/y/z` 可改（发包直接读取其字段），`POST` 在发包后。
+- `MoveEvent`：`EntityPlayerSP.moveEntity` 开头，改 `x/y/z` 即覆盖当 tick 位移。
+- `StepEvent PRE/POST`：`EntityPlayerSP.moveEntity` 的 step 处理前后，`PRE` 读 `stepHeight`。
+- `StrafeEvent`：`Entity.moveFlying` HEAD（移动输入作用于水平速度时）。
+- `JumpEvent`：`EntityLivingBase.jump`（`@Overwrite`），取消可阻止起跳，或改 `motion`。
+- `LivingUpdateEvent`：`EntityLivingBase.onEntityUpdate` HEAD，**每个存活实体**每 tick 都会触发，处理时先按 `event.entity` 过滤。
+- `TickEvent`：`Minecraft.runTick` HEAD（客户端主线程，每个客户端 tick）。
+- `KeyEvent`：`Minecraft.runTick` 的 `dispatchKeypresses` 之后，仅当前无界面且按键按下时触发；`ClickMouseEvent`：`clickMouse`（button=0 左键）/`rightClickMouse`（button=1 右键）HEAD。
+- `AttackEvent`：`PlayerControllerMP.attackEntity` HEAD（主线程，攻击实体前）；`ClientSlotChangeEvent`：`syncCurrentPlayItem` 的 `InventoryPlayer.currentItem` 重定向（`SilentHotbar` 协调用）。
+- `ChatEvent`：`GuiNewChat.printChatMessageWithOptionalDeletion` HEAD（客户端主线程），取消即拦截聊天消息。
+- `PacketEvent`：`Send` 在 `NetworkManager.sendPacket` HEAD（通常在客户端主线程，保持轻量）；`Recieve` 在 `channelRead0` 的 `processPacket` 之前——运行在 **Netty IO 线程**，处理器内不要做重操作、不要操作 UI/GL/世界状态，只改包字段或取消；需要主线程处理的应把数据转交到主线程 tick。
+- `Render2DEvent` / `RenderGuiEvent`：`MixinGuiIngame` 的 `renderTooltip` HEAD（取消物品栏绘制前派发）与 `NativeStatusHud` 手动派发；`Render3DEvent`：`EntityRenderer.renderWorldPass`（`disableFog` 之后）；均在主渲染线程，禁止在其他线程触碰。
+- `WorldChangeEvent`：`Helper.onGameLoop`（`Minecraft.runGameLoop` HEAD）检测到 `theWorld` 实例变化时派发，客户端主线程。
 
-- 事件在对应 Mixin 的调用点同步分发：
-  - `UpdateEvent`：`EntityPlayerSP.onUpdate` HEAD（tick 开始、移动计算之前）。
-  - `MotionEvent PRE/POST`：`onUpdateWalkingPlayer` 内，C03 发包前后。
-  - `MoveEvent`：`EntityPlayerSP.moveEntity` 内，改 `x/y/z` 即可覆盖当 tick 位移。
-  - `PacketEvent`：`Recieve` 在网络线程（Netty Client IO）触发，处理器里不要做重操作/直接操作 UI；处理 S08 等包时修改包字段而不是在回调里阻塞。
-  - `RenderGuiEvent` / `Render3DEvent`：渲染线程；HUD 元素通过 `HudManager` 统一注册与绘制。
-- 静默旋转（KillAura/Scaffold/Aim 等）走 `RotationManager.setRotations`；MovementFix 开启时 `MovementInput` 会在 tick 开头被 `RotationManager.remapMovementInput()` 重映射，自写移动公式的模块必须使用 `RotationManager.moveFixYaw(player)` 作为 yaw，不能再混用真实 `rotationYaw`。
-- 自绘移动/加速模块若在 `MoveEvent` 里改 `event.x/z`，注意与 Scaffold 的 `FastScaffold` 等同事件写入者互斥，避免互相覆盖。
-- HUD/New UI 绘制：
-  - `FlatUi` 使用 1920×1080 虚拟画布（`update(sr)` 后按 `origin/scale` 变换），新增 HUD 元素保持 `actualSize = baseSize * scale * 2` 与设计稿字体一致，文字尽量按缩放后字号 1:1 绘制，避免二次缩放发糊。
-  - 圆角/描边用 `FlatUi.drawRoundedRect / drawRoundedOutline`（实心核心 + 羽化边），不要用粗糙的矩形拼接或依赖 GL 线宽抗锯齿。
-  - 毛玻璃背景走 `BlurEngine.panel(x, y, w, h).round(r).tint(argb).draw()`；调用前确保处于标准 GUI overlay 矩阵基准，绘制后恢复 GL 状态与矩阵。`HUD.Blur` 关闭或 `BlurEngine` 不可用时要有纯色圆角回退。
-  - 调用 `BlurEngine` / `FlatUi` 的面板不得依赖外层未重置的 `translate/scale`；聊天面板等特殊坐标系以 `MixinGuiNewChat` 的处理为准（`setupOverlayRendering` 重建基准）。
-  - 不要给窗口加黑色外阴影/veil 之类的“装饰”，保持界面干净。
-- 原版状态栏替换（`HUD.StatusHud` → `NativeStatusHud`）：`HEALTH/FOOD/EXPERIENCE/ARMOR/AIR/HEALTHMOUNT/JUMPBAR` 通过 Forge `RenderGameOverlayEvent.Pre` 取消（监听器在 `Oxygen.registerEvent` 注册到 `MinecraftForge.EVENT_BUS`）；**不要取消 Forge 的 `HOTBAR` Pre**，那会跳过原版 `GuiIngame.renderTooltip` 并连带让 `Render2DEvent`/`RenderGuiEvent` 不触发、全部自绘 HUD 消失。物品栏在 `MixinGuiIngame` 的 `renderTooltip` HEAD 取消，并在取消前手动派发 `RenderGuiEvent`。Forge 事件监听方法用 `@SubscribeEvent`（对象注册即可），不要和模块的 `@EventTarget` 混淆。原版切换物品名称由 `GuiIngameForge.renderToolHightlight` 绘制（不是 `GuiIngame.renderSelectedItem`），替换时通过 `MixinGuiIngameForge`（`remap = false`）HEAD 取消并自绘同尺寸提示。
-- 聊天相关（`BetterChat` 模块与 `MixinGuiNewChat`）：同一消息合并、字体、动画、方形/圆角背景、圆角面板的模糊与 `ChatAnim`（easeOutCubic，淡入 180ms / 高度 210ms）分别由对应开关控制；`ChatFont && ChatRect` 时走整块圆角面板，否则维持旧逐行样式；模块关闭时恢复原版聊天。
-- **不要在任何 Mixin 类内部声明静态内部类并直接引用**：Mixin 会把它识别为 mixin 类并抛出 `NoClassDefFoundError: ... is a mixin class and cannot be referenced directly`。需要辅助类时放到普通包（例如 `gui/chat/ChatAnim.kt`）并在 Mixin 中持有实例。
+### RotationManager
 
-## 代码风格与注释
+- `utils/rotation/RotationManager` 是静默服务器旋转/渲染旋转/输入重映射的唯一入口；在 `Oxygen.registerEvent()` 中全局注册，模块不要绕过它直接改 `player.rotationYaw/pitch` 发给服务端。
+- 请求旋转：`RotationManager.setRotations(rotation, speed, [raytrace,] priority, holdTicks)`。`rotation` 为 null、NaN 或 pitch 超出 ±90 会被忽略；已有更高优先级请求生效时低优先级请求被拒绝（`RotationPriority`：`Lowest < Low < Medium < High < Highest`）；`holdTicks` 至少为 1，之后无新请求会平滑转回玩家真实朝向并自动结束。取消/让位用 `RotationManager.release()`。
+- 读取：`getRotation()`（当前生效旋转或玩家真实朝向）、`getLastRotation()`、`getAnimationRotation()`/`getInterpolatedPitch(partialTicks)`（渲染插值用）、`isActive()`；`RotationUtils.serverRotation` 由 `RotationManager` 在 `MotionEvent` 中发布。
+- `Rotations` 模块（`Category.ClientSetting`，`noSetEnable`）控制 `MovementFix`、`Head/Body/FullBody`、`SensitivityFixed`、`ModifyCrosshair` 等开关。`MovementFix` 开启时 `MixinMovementInputFromOptions` 在 tick 开头调用 `RotationManager.remapMovementInput()` 重映射移动输入；自写移动公式的模块必须用 `RotationManager.moveFixYaw(player)` 取 yaw（`MixinEntity.moveFlying` 与 `MixinEntityLivingBase.jump` 已接入），不能混用真实 `rotationYaw`。在 `MoveEvent` 里改 `event.x/z` 的移动模块要与 `Scaffold` 等其它同事件写入者互斥，避免互相覆盖。
+- `RotationManager` 自身通过 `UpdateEvent(HIGH)` 做平滑/回正、`MotionEvent(LOW)` 注入发包旋转并更新头身渲染旋转（`rotationYawHead`/`renderYawOffset`）、`PacketEvent(Send)` 改写 `C03PacketPlayer` 的 yaw/pitch；不要另写一套发包时机或修改同一字段。
 
-- 不写冗余的 AI 风格注释（大段设计说明、逐行解释、与代码无关的推广文案）；注释只保留必要的约束、原因、Mixin `@author/@reason`、`//noinspection`、`TODO` 等。
-- 新增/修改的模块、工具优先放在正确语言的目录：纯逻辑尽量 Kotlin，Mixin/旧式反射/需要与 javac 注解处理器配合的放 Java。
-- 开源协议为 GNU GPL v3.0（见根目录 `LICENSE`）；新增文件不需要额外加版权头，除非用户明确要求。
+### 线程与渲染约束
 
-## 提交前检查
+- 世界/玩家状态、GL、`Canvas2D`/`Renderer2D`、`BlurEngine`、Compose 重组/布局/绘制都只能在客户端主渲染线程执行；`PacketEvent.Recieve` 回调在 Netty 线程，字体打包、账户设备码等待等后台任务完成后必须把结果投递回主线程再更新 UI/状态。
+- 渲染线程内保持 GL 状态平衡（`Renderer2D`/`WorldRenderer3D`/`BlurEngine` 的既有封装已处理，不要在业务代码里手动乱改状态或直接写立即模式 GL）。
+- 不要取消 Forge 的 `HOTBAR` Pre（见“致命问题”）；原版状态栏由 `NativeStatusHud` 经 `RenderGameOverlayEvent.Pre` 处理，HUD 绘制经 `HudManager` 与 `EventManager` 派发。
 
-以下检查仅在用户明确要求提交 git 时执行；平时改完代码只运行编译验证并保留工作区改动。
+## 代码风格与注释规范
 
-- 至少运行 `gradlew-jdk8.cmd compileKotlin compileJava`，确认 BUILD SUCCESSFUL 且没有新增错误。
-- Mixin、资源、构建脚本、启动流程改动额外运行 `gradlew-jdk8.cmd build`（或 `runClient` 实测）。
-- 若当前目录是 git 仓库：执行 `git diff --check`、`git status --short`，确认没有把 `run/`、`build/`、`.idea/`、个人配置或备份文件带入提交；提交信息保持简短准确，不保留无意义的中间/AI 生成提交。
+- 注释只保留必要的约束、原因、Mixin `@author/@reason`、`TODO`、`//noinspection`；不写大段设计说明、逐行解释或与代码无关的推广文案。KDoc 只给非显而易见的公共 API 写清契约/边界条件（如配置加载的夹取行为、线程约束）。
+- 源码目录按语言分开：`src/main/java` 只放 `.java`（Mixin、Accessor/Invoker、需要 javac 注解处理器生成 refmap 的代码），`src/main/kotlin` 只放 `.kt`（模块、GUI、工具逻辑优先 Kotlin）。不要在 Kotlin 里写 `@Mixin`。
+- 命名跟随现有风格：类型/对象 `PascalCase`，方法/属性 `camelCase`，常量 `UPPER_SNAKE_CASE`；Mixin 新增注入方法用 `oxygen$` 前缀（如 `oxygen$remapMovementInput`、`oxygen$setMoveSpeed`）避免与原版/其它 Mixin 成员冲突。
+- 面向玩家的文本一律 `Lang.tr(key, ...)`（同时维护 `zh_cn.lang` 与 `en_us.lang`），模块介绍用 `clickgui.module.<name>.desc`，日志用 `Oxygen.logger`（log4j），不要用 `println` 或硬编码中英文文案。
+- 模块/工具内访问游戏状态优先用 `MinecraftContext`（`player`/`world`/`connection`/`gameMode`/`hitResult`/`inGame`/`inWorld`/`currentScreen`）或 `MinecraftWrapper`，用 `val player = player ?: return` 早退，不要反复 `Minecraft.getMinecraft()` 或写 `mc.thePlayer != null && mc.theWorld != null`。
+- 不要把异常静默吞掉：需要容错的边界（单个模块/设置/配置项出错不应拖垮其它功能）用 `runCatching { ... }.onFailure { Oxygen.logger.warn("...: ${it.message}") }` 记录原因；热路径（每 tick/每帧）避免抛异常或刷日志。
+- 保持改动聚焦：不要顺手重构/重排无关文件或格式化整文件；删除或重命名公共类/方法/设置前先全局搜索引用，并遵守旧设置名兼容要求。
+- 资源与源码统一 UTF-8；GLSL 注释保持 ASCII；协议为 GNU GPL v3.0（`LICENSE`），新增文件不需要额外版权头，除非用户明确要求。
+
+## 提交前检查与 Git 提交流程
+
+- Git 操作边界：除非用户明确要求，**不要主动执行 `git add` / `git commit` / `git push` 或创建提交**；完成改动后保留工作区并汇报。
+- 开始工作前先 `git status --short`（工作区可能已有大量历史/他人未提交改动），不得覆盖、回滚或提交不属于本次任务的文件；不要用 `git add -A`/`git add .`，按路径逐个暂存本次改动的文件。
+- 仅在用户要求提交时执行以下检查并提交：
+  1. `gradlew-jdk8.cmd compileKotlin compileJava`，确认 BUILD SUCCESSFUL 且没有新增编译错误。
+  2. 涉及 Mixin、资源、构建脚本、启动流程或渲染链路的改动，额外跑 `gradlew-jdk8.cmd build`，必要时 `gradlew-jdk8.cmd runClient` 实测进游戏、进世界不崩（注意不要开启 `-ea`）。
+  3. `git diff --check` 确认没有行尾空白/冲突标记；`git status --short` 复核暂存列表，确认没有把 `run/`、`build/`、`.idea/`、`*.miora`、个人配置/日志/备份文件带入提交（`.gitignore` 已覆盖的不要强制添加）。
+  4. 按“README 同步要求”检查 `README.md` / `README_EN.md` 是否需要同步更新。
+  5. 提交信息简短准确概括本次改动（中文或英文均可，如 `Fix KillAura target switch`），不要使用“修复亿点历史问题”这类笼统描述，不保留无意义的中间/AI 生成提交；不要随意改写已有历史提交或强制推送。
+
+## README 同步要求
+
+- 修改架构、目录结构、配置格式/存储位置、事件顺序、渲染/线程约定、构建/打包/运行流程或公共 API 时，必须同步更新 `README.md` 与 `README_EN.md`：`README.md` 为中文主文档，`README_EN.md` 为对应英文版，两版描述同一事实、不一边多一边少。
+- 新增/删除大型子系统、诊断工具或改运行方式时更新对应段落（构建、项目结构、字体渲染、ClickGui 等）；顺手修正与现状矛盾的过时描述（如已删除的类/目录、旧配置文件名、旧构建工具链），不要留着自相矛盾。
+- README 只写面向使用者和贡献者的现状说明；详细开发规则写在 `AGENTS.md`，README 的“开发约定”保持指向 `AGENTS.md`，不重复整段规则。
+

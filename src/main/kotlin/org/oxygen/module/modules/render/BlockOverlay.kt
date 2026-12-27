@@ -8,8 +8,7 @@ import org.oxygen.event.events.Render2DEvent
 import org.oxygen.event.events.Render3DEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ColorSetting
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import org.oxygen.utils.render.ColorUtils
 import org.oxygen.utils.render.RenderUtil
 import net.minecraft.block.Block
@@ -18,15 +17,14 @@ import net.minecraft.util.AxisAlignedBB
 import net.minecraft.util.BlockPos
 import net.minecraft.util.MovingObjectPosition
 import net.minecraft.util.Vec3
-import org.lwjgl.opengl.GL11
 import java.awt.Color
 import kotlin.math.abs
 import kotlin.math.exp
 
 @ModuleInfo(name = "BlockOverlay", category = Category.Render)
 class BlockOverlay : Module() {
-    val blockColor = setting(ColorSetting("BlockColor", Color.WHITE.rgb, false))
-    private val renderString by setting(BooleanValue("RenderString", true))
+    val blockColor = colorSetting("BlockColor", Color.WHITE.rgb, false)
+    private val renderString by booleanSetting("RenderString", true)
 
     private companion object {
         const val HOLD_MS = 70f
@@ -103,33 +101,15 @@ class BlockOverlay : Module() {
         val z1 = bounds[5] - rm.viewerPosZ
 
         val color = blockColor.toAwtColor()
-        val r = color.red / 255.0f
-        val g = color.green / 255.0f
-        val b = color.blue / 255.0f
         val box = AxisAlignedBB(x0, y0, z0, x1, y1, z1)
 
-        GL11.glPushMatrix()
-        GL11.glEnable(3042)
-        GL11.glBlendFunc(770, 771)
-        GL11.glDisable(3553)
-        GL11.glEnable(2848)
-        GL11.glDisable(2929)
-        GL11.glDepthMask(false)
-
-        GL11.glColor4f(r, g, b, 0.15f * alpha)
-        RenderUtil.drawBoundingBox(box)
-        GL11.glColor4f(r, g, b, 1.0f * alpha)
-        GL11.glLineWidth(0.5f)
-        RenderUtil.drawOutlinedBoundingBox(box)
-
-        GL11.glDisable(2848)
-        GL11.glEnable(3553)
-        GL11.glEnable(2929)
-        GL11.glDepthMask(true)
-        GL11.glDisable(3042)
-        GL11.glPopMatrix()
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f)
+        val rgb = (color.red shl 16) or (color.green shl 8) or color.blue
+        WorldRenderer3D.filledBox(box, argb(rgb, 0.15f * alpha), false)
+        WorldRenderer3D.outlinedBox(box, argb(rgb, alpha), 0.5f, false)
     }
+
+    private fun argb(rgb: Int, alpha: Float): Int =
+        (rgb and 0xFFFFFF) or ((alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24)
 
     private fun updateTarget(partialTicks: Float, dt: Float) {
         val raw = targetBlockPos(partialTicks)

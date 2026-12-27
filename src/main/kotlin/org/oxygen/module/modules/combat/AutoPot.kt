@@ -9,9 +9,8 @@ import org.oxygen.injection.mixins.IPlayerControllerMP
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.module.modules.combat.KillAura.Companion.target
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.InvUtils
+import org.oxygen.utils.InventoryActionLock
 import org.oxygen.utils.MoveUtils
 import org.oxygen.utils.block.BlockUtils.isInLiquid
 import org.oxygen.utils.timer.DelayTimer
@@ -27,19 +26,23 @@ class AutoPot : Module() {
     private var jumping = false
     private var rotated = false
 
-    private val health = setting(NumberValue("Health", 13.0, 1.0, 20.0, 1.0))
-    private val delay = setting(NumberValue("Delay", 500.0, 100.0, 1500.0, 50.0))
-    private val jump = setting(BooleanValue("Jump", false))
-    private val regen = setting(BooleanValue("RegenPot", true))
-    private val heal = setting(BooleanValue("HealPot", true))
-    private val speed = setting(BooleanValue("SpeedPot", false))
-    private val nofrog = setting(BooleanValue("NoFrog", true))
-    private val hvh = setting(BooleanValue("HVH", false))
+    private val health = numberSetting("Health", 13.0, 1.0, 20.0, 1.0)
+    private val delay = numberSetting("Delay", 500.0, 100.0, 1500.0, 50.0)
+    private val jump = booleanSetting("Jump", false)
+    private val regen = booleanSetting("RegenPot", true)
+    private val heal = booleanSetting("HealPot", true)
+    private val speed = booleanSetting("SpeedPot", false)
+    private val nofrog = booleanSetting("NoFrog", true)
+    private val hvh = booleanSetting("HVH", false)
 
     private val timer = DelayTimer()
     private val cooldown = DelayTimer()
 
     private var lastPottedSlot = 0
+
+    override fun onDisable() {
+        InventoryActionLock.clearOwner(this)
+    }
 
     @EventTarget
     private fun onMove(event: MoveEvent) {
@@ -127,7 +130,12 @@ class AutoPot : Module() {
 
         val potSlot = this.potFromInventory
         if (potSlot > 8 && this.mc.thePlayer.ticksExisted % 4 == 0) {
-            this.swap(potSlot, InvUtils.findEmptySlot(this.lastPottedSlot))
+            if (!InventoryActionLock.canAct(this)) return
+            val target = InvUtils.findEmptySlot(this.lastPottedSlot)
+            if (target != -1) {
+                this.swap(potSlot, target)
+                InventoryActionLock.markAction(this)
+            }
         }
     }
 

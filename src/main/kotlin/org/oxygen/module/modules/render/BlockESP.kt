@@ -5,29 +5,24 @@ import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.Render3DEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.ColorSetting
-import org.oxygen.module.setting.ItemSetting
-import org.oxygen.module.setting.ItemType
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
+import org.oxygen.module.setting.settings.ItemSetting
+import org.oxygen.module.setting.settings.ItemType
 import org.oxygen.module.setting.Setting
-import org.oxygen.utils.render.RenderUtil
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import net.minecraft.block.Block
 import net.minecraft.client.multiplayer.WorldClient
 import net.minecraft.init.Blocks
 import net.minecraft.item.ItemBlock
 import net.minecraft.util.AxisAlignedBB
 import net.minecraft.util.BlockPos
-import org.lwjgl.opengl.GL11
 import kotlin.math.abs
 import kotlin.math.floor
 
 @ModuleInfo(name = "BlockESP", category = Category.Render)
 class BlockESP : Module() {
 
-    private val mode by setting(ModeValue("Mode", "2D", arrayOf("2D", "Box")))
-    private val blocksSetting = setting(
-        ItemSetting(
+    private val mode by modeSetting("Mode", "2D", arrayOf("2D", "Box"))
+    private val blocksSetting = itemSetting(
             "Blocks",
             ItemType.BLOCK,
             listOfNotNull(
@@ -42,17 +37,12 @@ class BlockESP : Module() {
             ),
             onChanged = { lastScan = 0L }
         )
-    )
-    private val color by setting(ColorSetting("Color", 0xFF6B8AF6.toInt(), true))
-    private val range by setting(
-        NumberValue("Range", 48.0, 16.0, 128.0, 4.0, onChanged = { lastScan = 0L })
-    )
-    private val lineWidth by setting(
-        NumberValue(
+    private val color by colorSetting("Color", 0xFF6B8AF6.toInt(), true)
+    private val range by numberSetting("Range", 48.0, 16.0, 128.0, 4.0, onChanged = { lastScan = 0L })
+    private val lineWidth by numberSetting(
             "LineWidth", 2.0, 1.0, 5.0, 0.5,
             Setting.Visibility { mode.equals("Box", true) }
         )
-    )
 
     private val found = ArrayList<BlockPos>()
     private var lastScan = 0L
@@ -156,48 +146,16 @@ class BlockESP : Module() {
         )
 
     private fun draw2D(viewerX: Double, viewerY: Double, viewerZ: Double) {
-        GL11.glPushMatrix()
-        GL11.glEnable(GL11.GL_BLEND)
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
-        GL11.glDisable(GL11.GL_TEXTURE_2D)
-        GL11.glDisable(GL11.GL_DEPTH_TEST)
-        GL11.glDisable(GL11.GL_LIGHTING)
-        GL11.glDepthMask(false)
-        RenderUtil.color(color)
         for (pos in found) {
-            RenderUtil.drawBoundingBox(boxAt(pos, viewerX, viewerY, viewerZ))
+            WorldRenderer3D.filledBox(boxAt(pos, viewerX, viewerY, viewerZ), color, false)
         }
-        GL11.glDepthMask(true)
-        GL11.glEnable(GL11.GL_DEPTH_TEST)
-        GL11.glEnable(GL11.GL_TEXTURE_2D)
-        GL11.glDisable(GL11.GL_BLEND)
-        GL11.glColor4f(1f, 1f, 1f, 1f)
-        GL11.glPopMatrix()
     }
 
     private fun drawBox(viewerX: Double, viewerY: Double, viewerZ: Double) {
-        GL11.glPushMatrix()
-        GL11.glEnable(GL11.GL_BLEND)
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
-        GL11.glEnable(GL11.GL_LINE_SMOOTH)
-        GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST)
-        GL11.glLineWidth(lineWidth.toFloat())
-        GL11.glDisable(GL11.GL_TEXTURE_2D)
-        GL11.glDisable(GL11.GL_DEPTH_TEST)
-        GL11.glDisable(GL11.GL_LIGHTING)
-        GL11.glDepthMask(false)
-        RenderUtil.color(color)
+        val width = lineWidth.toFloat()
         for (pos in found) {
-            RenderUtil.drawOutlinedBoundingBox(boxAt(pos, viewerX, viewerY, viewerZ))
+            WorldRenderer3D.outlinedBox(boxAt(pos, viewerX, viewerY, viewerZ), color, width, false)
         }
-        GL11.glDepthMask(true)
-        GL11.glEnable(GL11.GL_DEPTH_TEST)
-        GL11.glEnable(GL11.GL_TEXTURE_2D)
-        GL11.glDisable(GL11.GL_LINE_SMOOTH)
-        GL11.glLineWidth(1f)
-        GL11.glDisable(GL11.GL_BLEND)
-        GL11.glColor4f(1f, 1f, 1f, 1f)
-        GL11.glPopMatrix()
     }
 
     companion object {

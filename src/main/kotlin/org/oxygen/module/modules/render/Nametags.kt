@@ -1,52 +1,69 @@
 package org.oxygen.module.modules.render
 
-import org.oxygen.Oxygen
-import org.oxygen.annotations.EventTarget
-import org.oxygen.event.events.Render2DEvent
-import org.oxygen.event.events.Render3DEvent
-import org.oxygen.module.Category
-import org.oxygen.module.Module
-import org.oxygen.annotations.ModuleInfo
-import org.oxygen.gui.hud.withAlpha
-import org.oxygen.module.modules.combat.AntiBot
-import org.oxygen.module.modules.player.Teams
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.utils.EntityUtils
-import org.oxygen.utils.render.BlurEngine
-import org.oxygen.utils.render.ColorUtils
-import org.oxygen.utils.render.RenderUtil
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
-import net.minecraft.client.renderer.RenderHelper
 import net.minecraft.enchantment.Enchantment
 import net.minecraft.enchantment.EnchantmentHelper
-import net.minecraft.entity.Entity
 import net.minecraft.entity.EntityLivingBase
 import net.minecraft.item.EnumRarity
 import net.minecraft.item.ItemArmor
 import net.minecraft.item.ItemBow
 import net.minecraft.item.ItemStack
-import net.minecraft.util.MathHelper
-import org.lwjgl.BufferUtils
-import org.lwjgl.opengl.Display
-import org.lwjgl.opengl.GL11
-import org.lwjgl.util.glu.GLU
+import org.oxygen.Oxygen
+import org.oxygen.annotations.EventTarget
+import org.oxygen.annotations.ModuleInfo
+import org.oxygen.event.events.Render2DEvent
+import org.oxygen.event.events.Render3DEvent
+import org.oxygen.graphics.compose.VirtualCanvas
+import org.oxygen.graphics.render2d.Canvas2D
+import org.oxygen.graphics.render2d.IconBridge
+import org.oxygen.graphics.render3d.WorldToScreen
+import org.oxygen.graphics.text.TextBridge
+import org.oxygen.gui.hud.elements.withAlpha
+import org.oxygen.module.Category
+import org.oxygen.module.Module
+import org.oxygen.module.modules.combat.AntiBot
+import org.oxygen.module.modules.player.Teams
+import org.oxygen.utils.EntityUtils
+import org.oxygen.graphics.effects.BlurEngine
+import org.oxygen.utils.render.ColorUtils
 import java.awt.Color
-import java.lang.Math.PI
-import java.lang.Math.atan2
 import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
 
+/**
+ * Entity nametag overlay (custom tags above living entities).
+ *
+ * `updatePositions` runs during `Render3DEvent` and projects each entity's tag anchor with the cached
+ * [WorldToScreen] camera snapshot (ScaledResolution logical coordinates). `renderNew` runs during
+ * `Render2DEvent`: optional [BlurEngine] glass panels stay in logical coordinates, while tag frames,
+ * shadowed labels, health bars, armor icons ([IconBridge]), durability bars and enchantment lines are
+ * recorded on a reusable [Canvas2D] and mapped into the 1920x1080 virtual canvas.
+ */
 @ModuleInfo(name = "NameTags", category = Category.Render)
 class Nametags : Module() {
 
     private val entityPositions = HashMap<EntityLivingBase, DoubleArray>()
+    private val canvas = Canvas2D()
 
-    private val armor by setting(BooleanValue("Armor", true))
-    private val blur by setting(BooleanValue("Blur", true))
+    private val armor by booleanSetting("Armor", true)
+    private val blur by booleanSetting("Blur", true)
+
+    private class Tag(
+        val ent: EntityLivingBase,
+        val xV: Float,
+        val yV: Float,
+        val logicalX: Float,
+        val logicalY: Float,
+        val logicalWidth: Float,
+        val label: String,
+        val widthV: Float
+    )
 
     @EventTarget
     private fun onRender2D(event: Render2DEvent) {
-        renderNew()
+        renderNew(event.sr)
     }
 
     @EventTarget
@@ -57,214 +74,178 @@ class Nametags : Module() {
         }
     }
 
-    private fun renderNew() {
-        try {
-            val scaledRes = ScaledResolution(mc)
-            val scale = scaledRes.scaleFactor.toFloat()
-            val font = Oxygen.fontmanager.font(16)
+    private fun renderNew(sr: ScaledResolution) {
+        val t = VirtualCanvas.transform(sr)
+        val u = 1f / t.scale // virtual units per logical pixel
+        val labelBase = max(1, (LABEL_FONT * 0.5f * u).roundToInt())
+        val smallBase = max(1, (SMALL_FONT * 0.5f * u).roundToInt())
 
-            val antiBot = Oxygen.moduleManager.getModule(AntiBot::class.java) as AntiBot
-            val teams = Oxygen.moduleManager.getModule(Teams::class.java) as Teams
-            val useBlur = blur && BlurEngine.isAvailable()
+        val antiBot = Oxygen.moduleManager.getModule(AntiBot::class.java) as? AntiBot
+        val teams = Oxygen.moduleManager.getModule(Teams::class.java) as? Teams
+        val useBlur = blur && BlurEngine.isAvailable()
 
-            val tags = ArrayList<TagEntry>(entityPositions.size)
-            for ((ent, renderPositions) in entityPositions) {
-                if (!EntityUtils.isSelected(ent, false)) {
-                    continue
-                }
-                if (renderPositions[3] < 0.0 || renderPositions[3] >= 1.0) {
-                    continue
-                }
+        val tags = ArrayList<Tag>(entityPositions.size)
+        for ((ent, positions) in entityPositions) {
+            if (!EntityUtils.isSelected(ent, false)) continue
+            if (positions[3] < 0.0 || positions[3] >= 1.0) continue
 
-                val tag = (if (antiBot.isBot(ent)) "${SECTION}9[BOT]" else "") +
-                        (if (teams.isOnSameTeam(ent)) "${SECTION}b[TEAM]" else "") + SECTION + "f"
-                val name = ent.name.replace(COLOR_CODE_REGEX, "")
-                val label = tag + name
-
-                tags.add(
-                    TagEntry(
-                        ent,
-                        (renderPositions[0] / scale).toFloat(),
-                        (renderPositions[1] / scale).toFloat(),
-                        label,
-                        font.getStringWidth(label.replace(COLOR_CODE_REGEX, "")).toFloat() + 14f
-                    )
+            val prefix = (if (antiBot?.isBot(ent) == true) "${SECTION}9[BOT]" else "") +
+                    (if (teams?.isOnSameTeam(ent) == true) "${SECTION}b[TEAM]" else "") + SECTION + "f"
+            val name = ent.name.replace(COLOR_CODE_REGEX, "")
+            val label = prefix + name
+            val widthV = TextBridge.measureWidth(label, labelBase, 0f, t.scale) + 14f * u
+            val logicalX = positions[0].toFloat()
+            val logicalY = positions[1].toFloat()
+            tags.add(
+                Tag(
+                    ent,
+                    (logicalX - t.originX) / t.scale,
+                    (logicalY - t.originY) / t.scale,
+                    logicalX,
+                    logicalY,
+                    widthV * t.scale,
+                    label,
+                    widthV
                 )
+            )
+        }
+        if (tags.isEmpty()) return
+
+        if (useBlur) {
+            for (tag in tags) {
+                BlurEngine.panel(
+                    tag.logicalX - tag.logicalWidth / 2f,
+                    tag.logicalY - TAG_OFFSET - TAG_HEIGHT,
+                    tag.logicalWidth,
+                    TAG_HEIGHT
+                ).tint(withAlpha(Color(0x25, 0x22, 0x29), 0.62f)).draw()
             }
+        }
 
-            if (useBlur) {
-                for (t in tags) {
-                    BlurEngine.panel(
-                        t.x - t.width / 2f,
-                        t.y - TAG_OFFSET - TAG_HEIGHT,
-                        t.width,
-                        TAG_HEIGHT
-                    ).tint(withAlpha(Color(0x25, 0x22, 0x29), 0.62f)).draw()
-                }
-            }
-
-            for (t in tags) {
-                val ent = t.ent
-                val allWidth = t.width
-
-                GlStateManager.pushMatrix()
-                GlStateManager.translate(t.x.toDouble(), t.y.toDouble(), 0.0)
-                GlStateManager.scale(1f, 1f, 1f)
-                GlStateManager.translate(0.0, -TAG_OFFSET.toDouble(), 0.0)
+        canvas.begin(sr)
+        try {
+            for (tag in tags) {
+                val originY = tag.yV - TAG_OFFSET * u
+                val left = tag.xV - tag.widthV / 2f
+                val top = originY - TAG_HEIGHT * u
+                val width = tag.widthV
+                val height = TAG_HEIGHT * u
+                val ent = tag.ent
 
                 if (!useBlur) {
-                    RenderUtil.drawRect(
-                        (-allWidth / 2).toDouble(), -TAG_HEIGHT.toDouble(),
-                        (allWidth / 2).toDouble(), 0.0,
-                        ColorUtils.getColor(0, TAG_BG_ALPHA)
-                    )
+                    canvas.rect(left, top, width, height, ColorUtils.getColor(0, TAG_BG_ALPHA))
                 }
-                font.drawStringWithShadow(t.label, -allWidth / 2 + 7.5f, -13f, ColorUtils.WHITE.color)
+                canvas.text(left + 7.5f * u, top + height * 0.5f, tag.label, labelBase, ColorUtils.WHITE.color, shadow = true)
 
+                // health bar along the bottom edge of the tag
                 val nowHealth = ceil((ent.health + ent.absorptionAmount).toDouble()).toFloat()
                 val maxHealth = ent.maxHealth + ent.absorptionAmount
                 val healthP = if (maxHealth <= 0f) 0f else (nowHealth / maxHealth).coerceIn(0f, 1f)
-
-                var color = ColorUtils.WHITE.color
-                var text = ent.displayName.formattedText
-
-                text = text.replace(if (text.contains("[") && text.contains("]")) "${SECTION}7" else "", "")
-
-                for (i in text.indices) {
-                    if (text[i] == SECTION_CHAR && i + 1 < text.length) {
-                        val oneMore = Character.toLowerCase(text[i + 1])
-                        val colorCode = "0123456789abcdefklmnorg".indexOf(oneMore)
-                        if (colorCode < 16) {
-                            try {
-                                color = RenderUtil.reAlpha(mc.fontRendererObj.getColorCode(oneMore), 1f)
-                            } catch (_: ArrayIndexOutOfBoundsException) {
-                            }
-                        }
-                    }
-                }
-
-                RenderUtil.drawRect(
-                    (-allWidth / 2).toDouble(), -2.0,
-                    (-allWidth / 2 + allWidth * healthP).toDouble(), 0.0,
-                    RenderUtil.reAlpha(color, 0.8f)
-                )
+                val barColor = nameHealthColor(ent)
+                val barH = 2f * u
+                canvas.rect(left, originY - barH, width * healthP, barH, alphaInt(barColor, 0.8f))
 
                 if (armor) {
-                    renderArmorItems(ent)
+                    drawArmor(canvas, tag, ent, u, smallBase)
                 }
-                GlStateManager.popMatrix()
             }
-        } catch (ex: Exception) {
-            ex.printStackTrace()
+            canvas.flush()
+        } finally {
+            canvas.end()
         }
     }
 
-    private fun renderArmorItems(ent: EntityLivingBase) {
-        val itemsToRender = ArrayList<ItemStack>()
-        for (i in 0 until 5) {
-            val stack = ent.getEquipmentInSlot(i)
-            if (stack != null) {
-                itemsToRender.add(stack)
+    private fun drawArmor(canvas: Canvas2D, tag: Tag, ent: EntityLivingBase, u: Float, smallBase: Int) {
+        val items = ArrayList<ItemStack>(5)
+        for (slot in 0..4) {
+            val stack = ent.getEquipmentInSlot(slot)
+            if (stack != null) items.add(stack)
+        }
+        if (items.isEmpty()) return
+
+        val iconSize = 16f * u
+        val gap = 2f * u
+        val total = items.size * iconSize + (items.size - 1) * gap
+        var x = tag.xV - total / 2f
+        val originY = tag.yV - TAG_OFFSET * u
+        val iconY = originY - 32f * u
+        var lineY = iconY - 4f * u
+        val lineStep = 10f * u
+
+        for (stack in items) {
+            IconBridge.drawItem(canvas, stack, x, iconY, iconSize, iconSize)
+            val maxDamage = stack.maxDamage
+            if (maxDamage > 0) {
+                val pct = (1f - stack.itemDamage.toFloat() / maxDamage.toFloat()).coerceIn(0f, 1f)
+                val barY = iconY + iconSize + u
+                val barH = 2f * u
+                canvas.rect(x, barY, iconSize, barH, 0xCC000000.toInt())
+                val hue = when {
+                    pct > 0.66f -> 0xFF3CD23C.toInt()
+                    pct > 0.33f -> 0xFFFFD23C.toInt()
+                    else -> 0xFFFF4A4A.toInt()
+                }
+                canvas.rect(x, barY, iconSize * pct, barH, hue)
+            }
+            for (line in enchantLines(stack)) {
+                canvas.text(x + iconSize / 2f, lineY, line, smallBase, ColorUtils.WHITE.color, centered = true, shadow = true)
+                lineY -= lineStep
+            }
+            x += iconSize + gap
+        }
+    }
+
+    private fun alphaInt(color: Int, alpha: Float): Int =
+        (color and 0xFFFFFF) or ((alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24)
+
+    private fun nameHealthColor(ent: EntityLivingBase): Int {
+        var color = ColorUtils.WHITE.color
+        var text = ent.displayName.formattedText
+        text = text.replace(if (text.contains("[") && text.contains("]")) "${SECTION}7" else "", "")
+        for (i in text.indices) {
+            if (text[i] == SECTION_CHAR && i + 1 < text.length) {
+                val oneMore = Character.toLowerCase(text[i + 1])
+                val colorCode = "0123456789abcdefklmnorg".indexOf(oneMore)
+                if (colorCode in 0 until 16) {
+                    try {
+                        color = mc.fontRendererObj.getColorCode(oneMore)
+                    } catch (_: ArrayIndexOutOfBoundsException) {
+                    }
+                }
             }
         }
+        return color
+    }
 
-        var x = -(itemsToRender.size * 9) - 3
-
-        for (stack in itemsToRender) {
-            GlStateManager.pushMatrix()
-            RenderHelper.enableGUIStandardItemLighting()
-            GlStateManager.disableAlpha()
-            GlStateManager.clear(256)
-            mc.renderItem.zLevel = -150.0f
-            fixGlintShit()
-            mc.renderItem.renderItemIntoGUI(stack, x + 6, -32)
-            mc.renderItem.renderItemOverlays(mc.fontRendererObj, stack, x + 6, -32)
-            mc.renderItem.zLevel = 0.0f
-            x += 6
-            GlStateManager.enableAlpha()
-            RenderHelper.disableStandardItemLighting()
-            GlStateManager.popMatrix()
-
-            var y = 0
-            val c10 = Oxygen.fontmanager.font(10)
-            val sLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.sharpness.effectId, stack)
-            val fLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.fireAspect.effectId, stack)
-            val kLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.knockback.effectId, stack)
-
-            if (sLevel > 0) {
-                drawEnchantTag("Sh" + getColor(sLevel) + sLevel, x, y)
-                y += c10.getHeight() - 2
-            }
-            if (fLevel > 0) {
-                drawEnchantTag("Fir" + getColor(fLevel) + fLevel, x, y)
-                y += c10.getHeight() - 2
-            }
-            if (kLevel > 0) {
-                drawEnchantTag("Kb" + getColor(kLevel) + kLevel, x, y)
-            } else if (stack.item is ItemArmor) {
+    private fun enchantLines(stack: ItemStack): List<String> {
+        val lines = ArrayList<String>(3)
+        val sLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.sharpness.effectId, stack)
+        val fLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.fireAspect.effectId, stack)
+        val kLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.knockback.effectId, stack)
+        if (sLevel > 0) lines.add("Sh" + getColor(sLevel) + sLevel)
+        if (fLevel > 0) lines.add("Fir" + getColor(fLevel) + fLevel)
+        if (kLevel > 0) lines.add("Kb" + getColor(kLevel) + kLevel)
+        if (kLevel <= 0) {
+            val item = stack.item
+            if (item is ItemArmor) {
                 val pLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.protection.effectId, stack)
                 val tLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.thorns.effectId, stack)
                 val uLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.unbreaking.effectId, stack)
-                if (pLevel > 0) {
-                    drawEnchantTag("P" + getColor(pLevel) + pLevel, x, y)
-                    y += c10.getHeight() - 2
-                }
-                if (tLevel > 0) {
-                    drawEnchantTag("Th" + getColor(tLevel) + tLevel, x, y)
-                    y += c10.getHeight() - 2
-                }
-                if (uLevel > 0) {
-                    drawEnchantTag("Unb" + getColor(uLevel) + uLevel, x, y)
-                }
-            } else if (stack.item is ItemBow) {
+                if (pLevel > 0) lines.add("P" + getColor(pLevel) + pLevel)
+                if (tLevel > 0) lines.add("Th" + getColor(tLevel) + tLevel)
+                if (uLevel > 0) lines.add("Unb" + getColor(uLevel) + uLevel)
+            } else if (item is ItemBow) {
                 val powLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.power.effectId, stack)
                 val punLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.punch.effectId, stack)
                 val fireLevel = EnchantmentHelper.getEnchantmentLevel(Enchantment.flame.effectId, stack)
-                if (powLevel > 0) {
-                    drawEnchantTag("Pow" + getColor(powLevel) + powLevel, x, y)
-                    y += c10.getHeight() - 2
-                }
-                if (punLevel > 0) {
-                    drawEnchantTag("Pun" + getColor(punLevel) + punLevel, x, y)
-                    y += c10.getHeight() - 2
-                }
-                if (fireLevel > 0) {
-                    drawEnchantTag("Fir" + getColor(fireLevel) + fireLevel, x, y)
-                }
+                if (powLevel > 0) lines.add("Pow" + getColor(powLevel) + powLevel)
+                if (punLevel > 0) lines.add("Pun" + getColor(punLevel) + punLevel)
+                if (fireLevel > 0) lines.add("Fir" + getColor(fireLevel) + fireLevel)
             } else if (stack.rarity == EnumRarity.EPIC) {
-                drawEnchantTag("${SECTION}6${SECTION}lGod", (x - 0.5f).toInt(), y + 12)
+                lines.add("${SECTION}6${SECTION}lGod")
             }
-            x += 12
         }
-    }
-
-    private fun fixGlintShit() {
-        GlStateManager.disableLighting()
-        GlStateManager.disableDepth()
-        GlStateManager.disableBlend()
-        GlStateManager.enableLighting()
-        GlStateManager.enableDepth()
-        GlStateManager.disableLighting()
-        GlStateManager.disableDepth()
-        GlStateManager.disableTexture2D()
-        GlStateManager.disableAlpha()
-        GlStateManager.disableBlend()
-        GlStateManager.enableBlend()
-        GlStateManager.enableAlpha()
-        GlStateManager.enableTexture2D()
-        GlStateManager.enableLighting()
-        GlStateManager.enableDepth()
-    }
-
-    private fun drawEnchantTag(text: String, x: Int, y: Int) {
-        GlStateManager.pushMatrix()
-        GlStateManager.disableDepth()
-        val px = (x * 1.05).toInt()
-        val py = y - 6
-        Oxygen.fontmanager.font(10)
-            .drawStringWithShadow(text, (px + 9).toFloat(), (-30 - py).toFloat(), ColorUtils.getColor(255))
-        GlStateManager.enableDepth()
-        GlStateManager.popMatrix()
+        return lines
     }
 
     private fun getColor(level: Int): String = when {
@@ -277,79 +258,40 @@ class Nametags : Module() {
 
     private fun updatePositions() {
         entityPositions.clear()
+        if (!WorldToScreen.valid) return
         val pTicks = mc.timer.renderPartialTicks
+        val out = FloatArray(3)
+        val head = FloatArray(3)
+        val feet = FloatArray(3)
         for (ent in mc.theWorld.loadedEntityList) {
-            if (ent !is EntityLivingBase) {
-                continue
-            }
-            if (!EntityUtils.isSelected(ent, false)) {
-                continue
-            }
-            val x = ent.lastTickPosX + (ent.posX - ent.lastTickPosX) * pTicks - mc.renderManager.viewerPosX
-            val y = ent.lastTickPosY + (ent.posY - ent.lastTickPosY) * pTicks - mc.renderManager.viewerPosY + ent.height + 0.2
-            val z = ent.lastTickPosZ + (ent.posZ - ent.lastTickPosZ) * pTicks - mc.renderManager.viewerPosZ
+            if (ent !is EntityLivingBase) continue
+            if (!EntityUtils.isSelected(ent, false)) continue
+            val wx = ent.lastTickPosX + (ent.posX - ent.lastTickPosX) * pTicks
+            val wy = ent.lastTickPosY + (ent.posY - ent.lastTickPosY) * pTicks + ent.height + 0.2
+            val wz = ent.lastTickPosZ + (ent.posZ - ent.lastTickPosZ) * pTicks
 
-            val base = convertTo2D(x, y, z) ?: continue
-            if (base[2] < 0.0 || base[2] >= 1.0) {
-                continue
-            }
-            val head = convertTo2D(x, y + 1.0, z, ent) ?: continue
-            val feet = convertTo2D(x, y, z, ent) ?: continue
-            entityPositions[ent] = doubleArrayOf(base[0], base[1], Math.abs(head[1] - feet[1]), base[2])
-        }
-    }
-
-    private fun getRotationFromPosition(x: Double, z: Double, y: Double): FloatArray {
-        val xDiff = x - mc.thePlayer.posX
-        val zDiff = z - mc.thePlayer.posZ
-        val yDiff = y - mc.thePlayer.posY - 1.2
-        val dist = MathHelper.sqrt_double(xDiff * xDiff + zDiff * zDiff)
-        val yaw = (atan2(zDiff, xDiff) * 180.0 / PI - 90.0).toFloat()
-        val pitch = (-atan2(yDiff, dist.toDouble()) * 180.0 / PI).toFloat()
-        return floatArrayOf(yaw, pitch)
-    }
-
-    private fun convertTo2D(x: Double, y: Double, z: Double, ent: Entity): DoubleArray? {
-        val pTicks = mc.timer.renderPartialTicks
-        val prevYaw = mc.renderViewEntity.rotationYaw
-        val prevPrevYaw = mc.renderViewEntity.prevRotationYaw
-        val rotations = getRotationFromPosition(
-            ent.lastTickPosX + (ent.posX - ent.lastTickPosX) * pTicks,
-            ent.lastTickPosZ + (ent.posZ - ent.lastTickPosZ) * pTicks,
-            ent.lastTickPosY + (ent.posY - ent.lastTickPosY) * pTicks - 1.6
-        )
-        mc.renderViewEntity.rotationYaw = rotations[0]
-        mc.renderViewEntity.prevRotationYaw = rotations[0]
-        mc.entityRenderer.setupCameraTransform(pTicks, 0)
-        val convertedPoints = convertTo2D(x, y, z)
-        mc.renderViewEntity.rotationYaw = prevYaw
-        mc.renderViewEntity.prevRotationYaw = prevPrevYaw
-        mc.entityRenderer.setupCameraTransform(pTicks, 0)
-        return convertedPoints
-    }
-
-    private fun convertTo2D(x: Double, y: Double, z: Double): DoubleArray? {
-        val screenCoords = BufferUtils.createFloatBuffer(3)
-        val viewport = BufferUtils.createIntBuffer(16)
-        val modelView = BufferUtils.createFloatBuffer(16)
-        val projection = BufferUtils.createFloatBuffer(16)
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelView)
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projection)
-        GL11.glGetInteger(GL11.GL_VIEWPORT, viewport)
-        val result = GLU.gluProject(
-            x.toFloat(), y.toFloat(), z.toFloat(),
-            modelView, projection, viewport, screenCoords
-        )
-        return if (result) {
-            doubleArrayOf(
-                screenCoords[0].toDouble(),
-                (Display.getHeight() - screenCoords[1]).toDouble(),
-                screenCoords[2].toDouble()
+            if (!WorldToScreen.projectWorldInto(wx, wy, wz, out)) continue
+            if (out[2] < 0f || out[2] >= 1f) continue
+            if (!WorldToScreen.projectWorldInto(wx, wy + 1.0, wz, head)) continue
+            if (!WorldToScreen.projectWorldInto(wx, wy, wz, feet)) continue
+            entityPositions[ent] = doubleArrayOf(
+                out[0].toDouble(),
+                out[1].toDouble(),
+                kotlin.math.abs(head[1] - feet[1]).toDouble(),
+                out[2].toDouble()
             )
-        } else {
-            null
         }
     }
+
+    // ---- gate hooks ----
+
+    internal fun updatePositionsForTest() = updatePositions()
+
+    internal fun renderForTest(sr: ScaledResolution) = renderNew(sr)
+
+    internal fun canvasStats(): org.oxygen.graphics.render2d.Render2DStats = canvas.renderer.stats
+
+    internal fun positionsCountForTest(): Int = entityPositions.size
 
     companion object {
         private const val SECTION = "\u00a7"
@@ -357,19 +299,9 @@ class Nametags : Module() {
         private val COLOR_CODE_REGEX = Regex("$SECTION.")
 
         private const val TAG_OFFSET = 2.5f
-
         private const val TAG_HEIGHT = 14f
-
         private const val TAG_BG_ALPHA = 150
-
-        private const val TAG_BLUR_ALPHA = 100
+        private const val LABEL_FONT = 16f
+        private const val SMALL_FONT = 10f
     }
 }
-
-private class TagEntry(
-    val ent: EntityLivingBase,
-    val x: Float,
-    val y: Float,
-    val label: String,
-    val width: Float
-)

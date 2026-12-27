@@ -2,15 +2,17 @@ package org.oxygen
 
 import org.oxygen.command.CommandManager
 import org.oxygen.event.EventManager
-import org.oxygen.gui.hud.NativeStatusHud
+import org.oxygen.gui.hud.elements.NativeStatusHud
 import net.minecraftforge.common.MinecraftForge
 import org.oxygen.managers.AccountManager
 import org.oxygen.managers.ConfigManager
 import org.oxygen.managers.FileManager
 import org.oxygen.managers.FontManager
+import org.oxygen.managers.HudManager
 import org.oxygen.managers.ModuleManager
 import org.oxygen.utils.RandomUtils
 import org.oxygen.utils.WebUtils
+import org.oxygen.utils.inventory.SilentHotbar
 import org.oxygen.utils.other.ServerUtils
 import org.oxygen.utils.rotation.RotationManager
 import com.google.gson.JsonObject
@@ -26,7 +28,7 @@ import javax.swing.JOptionPane
 object Oxygen {
 
     const val NAME = "Oxygen"
-    const val VERSION = "20261201"
+    const val VERSION = "20261228"
     const val DEV_MODE = true
     @JvmStatic
     val logger: Logger = LogManager.getLogger("Oxygen")
@@ -41,20 +43,33 @@ object Oxygen {
     fun start() {
         logger.info("[Oxygen] Loading...")
         this.fontmanager = FontManager()
+        org.oxygen.graphics.text.TextBridge.fontProvider = { size -> this.fontmanager.font(size) }
+        org.oxygen.graphics.text.TextBridge.revisionProvider = { this.fontmanager.revision }
+        org.oxygen.graphics.text.TextBridge.customFontProvider = { name, size -> this.fontmanager.getFont(name, size) }
         this.moduleManager = ModuleManager()
         this.commandManager = CommandManager()
         isLoad = true
         this.filemanager = FileManager()
+        ConfigManager.init()
         filemanager.loadAll()
         AccountManager.load()
-        ConfigManager.init()
         Display.setTitle(getHitokoto())
         registerEvent()
         Runtime.getRuntime().addShutdownHook(Thread(this::shutdown))
     }
 
+    private val shutdownLock = Any()
+
+    @Volatile
+    private var shutdownSaved = false
+
     fun shutdown() {
-        this.filemanager.saveAll()
+        synchronized(shutdownLock) {
+            if (shutdownSaved) return
+            shutdownSaved = true
+        }
+        runCatching { this.filemanager.saveAll() }
+            .onFailure { logger.warn("[Oxygen] shutdown 保存配置失败: ${it.message}") }
     }
 
     fun exit() {
@@ -74,6 +89,8 @@ object Oxygen {
     private fun registerEvent() {
         EventManager.register(RotationManager)
         EventManager.register(ServerUtils)
+        EventManager.register(SilentHotbar)
+        EventManager.register(HudManager)
         MinecraftForge.EVENT_BUS.register(NativeStatusHud)
     }
 

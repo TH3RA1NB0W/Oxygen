@@ -1,6 +1,7 @@
 package org.oxygen.utils.render
 
 import org.oxygen.event.events.Render3DEvent
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Gui
 import net.minecraft.client.gui.GuiScreen
@@ -679,124 +680,6 @@ object RenderUtil {
         GL11.glDisable(2848)
     }
 
-    fun drawBoundingBox(aa: AxisAlignedBB) {
-        val tessellator = Tessellator.getInstance()
-        val worldRenderer = tessellator.worldRenderer
-        worldRenderer.begin(7, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(7, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(7, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(7, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(7, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(7, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        tessellator.draw()
-    }
-
-    @JvmStatic
-    fun drawOutlinedBoundingBox(aa: AxisAlignedBB) {
-        val tessellator = Tessellator.getInstance()
-        val worldRenderer = tessellator.worldRenderer
-        worldRenderer.begin(3, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(3, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        tessellator.draw()
-        worldRenderer.begin(1, DefaultVertexFormats.POSITION)
-        worldRenderer.pos(aa.minX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.minZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.maxX, aa.maxY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.minY, aa.maxZ).endVertex()
-        worldRenderer.pos(aa.minX, aa.maxY, aa.maxZ).endVertex()
-        tessellator.draw()
-    }
-
-    fun pre3D() {
-        GL11.glPushMatrix()
-        GL11.glEnable(GL11.GL_BLEND)
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
-        GL11.glShadeModel(GL11.GL_SMOOTH)
-        GL11.glDisable(GL11.GL_TEXTURE_2D)
-        GL11.glEnable(GL11.GL_LINE_SMOOTH)
-        GL11.glDisable(GL11.GL_DEPTH_TEST)
-        GL11.glDisable(GL11.GL_LIGHTING)
-        GL11.glDepthMask(false)
-        GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST)
-    }
-
-    fun post3D() {
-        GL11.glDepthMask(true)
-        GL11.glEnable(GL11.GL_DEPTH_TEST)
-        GL11.glDisable(GL11.GL_LINE_SMOOTH)
-        GL11.glEnable(GL11.GL_TEXTURE_2D)
-        GL11.glDisable(GL11.GL_BLEND)
-        GL11.glPopMatrix()
-        GL11.glColor4f(1f, 1f, 1f, 1f)
-    }
-
     fun entityESPBox(e: Entity, color: Color, event: Render3DEvent) {
         val posX = e.lastTickPosX + (e.posX - e.lastTickPosX) * event.partialTicks.toDouble() - Minecraft.getMinecraft()
             .getRenderManager().viewerPosX
@@ -822,14 +705,8 @@ object RenderUtil {
                 posZ + e.width.toDouble() - 0.2
             )
         }
-        GL11.glLineWidth(1.0f)
-        GL11.glColor4f(
-            color.getRed().toFloat() / 255.0f,
-            color.getGreen().toFloat() / 255.0f,
-            color.getBlue().toFloat() / 255.0f,
-            1f
-        )
-        drawOutlinedBoundingBox(box)
+        val argb = (color.rgb and 0xFFFFFF) or (0xFF shl 24)
+        WorldRenderer3D.outlinedBox(box, argb, 1.0f, false)
     }
 
     @JvmStatic
@@ -1040,53 +917,5 @@ object RenderUtil {
         )
         GL11.glScalef(2.0f, 2.0f, 2.0f)
         disableGL2D()
-    }
-
-    fun drawEntityESP(
-        x: Double, y: Double, z: Double, width: Double, height: Double, red: Float,
-        green: Float, blue: Float, alpha: Float
-    ) {
-        GL11.glPushMatrix()
-        GL11.glEnable(3042)
-        GL11.glBlendFunc(770, 771)
-        GL11.glDisable(3553)
-        GL11.glEnable(2848)
-        GL11.glDisable(2929)
-        GL11.glDepthMask(false)
-        GL11.glLineWidth(1.0f)
-        GL11.glColor4f(red, green, blue, 1.0f)
-        drawOutlinedBoundingBox(AxisAlignedBB(x - width, y, z - width, x + width, y + height, z + width))
-        GL11.glColor4f(red, green, blue, alpha)
-        drawBoundingBox(AxisAlignedBB(x - width, y, z - width, x + width, y + height, z + width))
-        GL11.glDisable(2848)
-        GL11.glEnable(3553)
-        GL11.glEnable(2929)
-        GL11.glDepthMask(true)
-        GL11.glDisable(3042)
-        GL11.glPopMatrix()
-    }
-
-    fun drawEntityESP(
-        x: Double, y: Double, z: Double, x1: Double, y1: Double, z1: Double, red: Float,
-        green: Float, blue: Float, alpha: Float
-    ) {
-        GL11.glPushMatrix()
-        GL11.glEnable(3042)
-        GL11.glBlendFunc(770, 771)
-        GL11.glDisable(3553)
-        GL11.glEnable(2848)
-        GL11.glDisable(2929)
-        GL11.glDepthMask(false)
-        GL11.glLineWidth(1.0f)
-        GL11.glColor4f(red, green, blue, 1.0f)
-        drawOutlinedBoundingBox(AxisAlignedBB(x, y, z, x1, y1, z1))
-        GL11.glColor4f(red, green, blue, alpha)
-        drawBoundingBox(AxisAlignedBB(x, y, z, x1, y1, z1))
-        GL11.glDisable(2848)
-        GL11.glEnable(3553)
-        GL11.glEnable(2929)
-        GL11.glDepthMask(true)
-        GL11.glDisable(3042)
-        GL11.glPopMatrix()
     }
 }

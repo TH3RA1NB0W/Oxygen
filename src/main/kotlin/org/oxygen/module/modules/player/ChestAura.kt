@@ -8,8 +8,6 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.event.events.WorldChangeEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.module.setting.Setting
 import org.oxygen.module.modules.combat.KillAura
 import org.oxygen.module.modules.world.Scaffold
@@ -42,25 +40,19 @@ import kotlin.math.sqrt
 @ModuleInfo(name = "ChestAura", category = Category.Player)
 class ChestAura : Module() {
 
-    private val range by setting(NumberValue("Range", 4.5, 1.0, 8.0, 0.5))
-    private val delay by setting(NumberValue("Delay", 200.0, 0.0, 2000.0, 50.0))
-    private val noRepeat by setting(BooleanValue("NoRepeat", true))
-    private val reopenDelay by setting(
-        NumberValue("ReopenDelay", 5000.0, 0.0, 30000.0, 500.0, { !noRepeat })
-    )
-    private val fov by setting(NumberValue("FOV", 180.0, 10.0, 360.0, 10.0))
-    private val rotate by setting(BooleanValue("Rotate", true))
-    private val rotationSpeed by setting(
-        NumberValue("RotationSpeed", 180.0, 10.0, 180.0, 10.0, { rotate })
-    )
-    private val throughWalls by setting(BooleanValue("ThroughWalls", false))
-    private val chests by setting(BooleanValue("Chests", true))
-    private val enderChests by setting(BooleanValue("EnderChests", false))
-    private val swing by setting(BooleanValue("Swing", true))
-    private val closeEmpty by setting(BooleanValue("CloseEmpty", true))
-    private val closeDelay by setting(
-        NumberValue("CloseDelay", 600.0, 100.0, 3000.0, 100.0, { closeEmpty })
-    )
+    private val range by numberSetting("Range", 4.5, 1.0, 8.0, 0.5)
+    private val delay by numberSetting("Delay", 200.0, 0.0, 2000.0, 50.0)
+    private val noRepeat by booleanSetting("NoRepeat", true)
+    private val reopenDelay by numberSetting("ReopenDelay", 5000.0, 0.0, 30000.0, 500.0, { !noRepeat })
+    private val fov by numberSetting("FOV", 180.0, 10.0, 360.0, 10.0)
+    private val rotate by booleanSetting("Rotate", true)
+    private val rotationSpeed by numberSetting("RotationSpeed", 180.0, 10.0, 180.0, 10.0, { rotate })
+    private val throughWalls by booleanSetting("ThroughWalls", false)
+    private val chests by booleanSetting("Chests", true)
+    private val enderChests by booleanSetting("EnderChests", false)
+    private val swing by booleanSetting("Swing", true)
+    private val closeEmpty by booleanSetting("CloseEmpty", true)
+    private val closeDelay by numberSetting("CloseDelay", 600.0, 100.0, 3000.0, 100.0, { closeEmpty })
 
     private data class ChestTarget(
         val pos: BlockPos,

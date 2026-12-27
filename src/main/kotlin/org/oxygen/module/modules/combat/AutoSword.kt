@@ -7,7 +7,6 @@ import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
 import org.oxygen.utils.InvUtils
 import org.oxygen.utils.InventoryActionLock
 import org.oxygen.utils.timer.DelayTimer
@@ -20,7 +19,7 @@ import net.minecraft.item.ItemSword
 @ModuleInfo(name = "AutoSword", category = Category.Combat)
 class AutoSword : Module() {
 
-    private val autoSet = setting(BooleanValue("AutoSet", false))
+    private val autoSet = booleanSetting("AutoSet", false)
     private val timer = DelayTimer()
 
     @EventTarget
@@ -41,10 +40,12 @@ class AutoSword : Module() {
             val current = InvUtils.getItemBySlot(0)
             getBestSword(getScoreForSword(current), 0)
         } else {
-            if (InvUtils.getCurrentItem().item !is ItemSword)
-                return
+            // 用真实选中的热键栏槽位，不用 getCurrentItem()：静默槽生效时它指向服务端槽。
             val currentSlot = this.mc.thePlayer.inventory.currentItem
-            getBestSword(getScoreForSword(InvUtils.getCurrentItem()), currentSlot)
+            val current = this.mc.thePlayer.inventory.mainInventory[currentSlot]
+            if (current?.item !is ItemSword)
+                return
+            getBestSword(getScoreForSword(current), currentSlot)
         }
 
         if (slot == -1)

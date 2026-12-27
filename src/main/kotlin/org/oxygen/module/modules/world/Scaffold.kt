@@ -8,21 +8,16 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.injection.mixins.IPlayerControllerMP
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ItemSetting
-import org.oxygen.module.setting.ItemType
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
+import org.oxygen.module.setting.settings.ItemType
 import org.oxygen.utils.MoveUtils
 import org.oxygen.utils.ScaffoldUtils
 import org.oxygen.utils.block.BlockUtils
-import org.oxygen.utils.render.RenderUtil
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import org.oxygen.utils.rotation.Rotation
 import org.oxygen.utils.rotation.RotationManager
 import org.oxygen.utils.rotation.RotationPriority
-import org.oxygen.utils.rotation.RotationUtil
+import org.oxygen.utils.rotation.RotationUtils
 import net.minecraft.block.Block
-import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.init.Blocks
 import net.minecraft.item.Item
 import net.minecraft.item.ItemBlock
@@ -34,7 +29,6 @@ import net.minecraft.util.MathHelper
 import net.minecraft.util.MovingObjectPosition
 import net.minecraft.util.Vec3
 import org.lwjgl.input.Keyboard
-import org.lwjgl.opengl.GL11
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -46,33 +40,26 @@ import kotlin.math.sin
 @ModuleInfo(name = "Scaffold", category = Category.World)
 class Scaffold : Module() {
 
-    private val rotationSetting by setting(
-        ModeValue("Rotation", "Strict", arrayOf("None", "Strict", "Smooth", "Simple", "Lazy", "Offset"))
-    )
-    private val fastSetting by setting(
-        ModeValue("FastScaffold", "Disabled", arrayOf("Disabled", "Vanilla", "Constant_A", "Constant_B", "Keep_Y_A"))
-    )
-    private val precisionSetting by setting(
-        ModeValue("Precision", "High", arrayOf("Low", "Medium", "High", "VeryHigh"))
-    )
+    private val rotationSetting by modeSetting("Rotation", "Strict", arrayOf("None", "Strict", "Smooth", "Simple", "Lazy", "Offset"))
+    private val fastSetting by modeSetting("FastScaffold", "Disabled", arrayOf("Disabled", "Vanilla", "Constant_A", "Constant_B", "Keep_Y_A"))
+    private val precisionSetting by modeSetting("Precision", "High", arrayOf("Low", "Medium", "High", "VeryHigh"))
 
-    private val motion by setting(NumberValue("Motion", 1.0, 0.6, 1.2, 0.1))
-    private val fastMotion by setting(NumberValue("FastMotion", 1.0, 0.6, 1.2, 0.1))
+    private val motion by numberSetting("Motion", 1.0, 0.6, 1.2, 0.1)
+    private val fastMotion by numberSetting("FastMotion", 1.0, 0.6, 1.2, 0.1)
 
-    private val autoSwap by setting(BooleanValue("AutoSwap", false))
-    private val highlightBlocks by setting(BooleanValue("HighlightBlocks", true))
-    private val safeWalk by setting(BooleanValue("SafeWalk", false))
-    private val noSwing by setting(BooleanValue("NoSwing", true))
-    private val rayCast by setting(BooleanValue("RayCast", true))
+    private val autoSwap by booleanSetting("AutoSwap", false)
+    private val highlightBlocks by booleanSetting("HighlightBlocks", true)
+    private val safeWalk by booleanSetting("SafeWalk", false)
+    private val noSwing by booleanSetting("NoSwing", true)
+    private val rayCast by booleanSetting("RayCast", true)
 
-    private val towerMode by setting(ModeValue("Tower", "None", arrayOf("None", "Normal")))
+    private val towerMode by modeSetting("Tower", "None", arrayOf("None", "Normal"))
 
-    private val sprint by setting(BooleanValue("Sprint", true))
-    private val sneak by setting(BooleanValue("Sneak", false))
-    private val sneakAfter by setting(NumberValue("SneakTick", 1.0, 1.0, 10.0, 1.0))
+    private val sprint by booleanSetting("Sprint", true)
+    private val sneak by booleanSetting("Sneak", false)
+    private val sneakAfter by numberSetting("SneakTick", 1.0, 1.0, 10.0, 1.0)
 
-    private val blackList = setting(
-        ItemSetting(
+    private val blackList = itemSetting(
             "BlockBlacklist", ItemType.BLOCK, blockStacks(
                 Blocks.air, Blocks.water, Blocks.flowing_water, Blocks.lava, Blocks.flowing_lava,
                 Blocks.enchanting_table, Blocks.carpet, Blocks.glass_pane, Blocks.stained_glass_pane,
@@ -90,7 +77,6 @@ class Scaffold : Module() {
                 Blocks.sapling, Blocks.cobblestone_wall, Blocks.oak_fence, Blocks.redstone_torch
             )
         )
-    )
 
     private val placed = HashMap<BlockPos, Long>()
     private val scratch = BlockPos.MutableBlockPos()
@@ -191,26 +177,6 @@ class Scaffold : Module() {
             return
         }
         val now = System.currentTimeMillis()
-
-        val wasBlend = GL11.glIsEnabled(GL11.GL_BLEND)
-        val wasDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST)
-        val wasTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-        val wasLineSmooth = GL11.glIsEnabled(GL11.GL_LINE_SMOOTH)
-        val wasLighting = GL11.glIsEnabled(GL11.GL_LIGHTING)
-        val wasDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK)
-        val wasLineWidth = GL11.glGetFloat(GL11.GL_LINE_WIDTH)
-
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        GlStateManager.disableTexture2D()
-        GlStateManager.disableDepth()
-        GlStateManager.depthMask(false)
-        GlStateManager.disableLighting()
-        GlStateManager.color(1f, 1f, 1f, 1f)
-        GL11.glEnable(GL11.GL_LINE_SMOOTH)
-        GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST)
-        GL11.glLineWidth(2.0f)
-
         val rm = mc.renderManager
         val viewerX = rm.viewerPosX
         val viewerY = rm.viewerPosY
@@ -225,9 +191,9 @@ class Scaffold : Module() {
                 continue
             }
             val pos = entry.key
-            val alpha = 1.0f - since.toFloat() / HIGHLIGHT_MS.toFloat()
-            GlStateManager.color(1f, 1f, 1f, alpha)
-            RenderUtil.drawOutlinedBoundingBox(
+            val alpha = (1.0f - since.toFloat() / HIGHLIGHT_MS.toFloat()).coerceIn(0f, 1f)
+            val argb = 0xFFFFFF or ((alpha * 255f + 0.5f).toInt() shl 24)
+            WorldRenderer3D.outlinedBox(
                 AxisAlignedBB(
                     pos.x.toDouble() - viewerX,
                     pos.y.toDouble() - viewerY,
@@ -235,37 +201,11 @@ class Scaffold : Module() {
                     pos.x + 1.0 - viewerX,
                     pos.y + 1.0 - viewerY,
                     pos.z + 1.0 - viewerZ
-                )
+                ),
+                argb,
+                2.0f,
+                false
             )
-        }
-
-        GlStateManager.color(1f, 1f, 1f, 1f)
-        GL11.glLineWidth(wasLineWidth)
-        if (wasLighting) {
-            GlStateManager.enableLighting()
-        } else {
-            GlStateManager.disableLighting()
-        }
-        if (wasLineSmooth) {
-            GL11.glEnable(GL11.GL_LINE_SMOOTH)
-        } else {
-            GL11.glDisable(GL11.GL_LINE_SMOOTH)
-        }
-        GlStateManager.depthMask(wasDepthMask)
-        if (wasDepth) {
-            GlStateManager.enableDepth()
-        } else {
-            GlStateManager.disableDepth()
-        }
-        if (wasTexture) {
-            GlStateManager.enableTexture2D()
-        } else {
-            GlStateManager.disableTexture2D()
-        }
-        if (wasBlend) {
-            GlStateManager.enableBlend()
-        } else {
-            GlStateManager.disableBlend()
         }
     }
 
@@ -613,9 +553,9 @@ class Scaffold : Module() {
 
     private fun aim(pos: BlockPos, facing: EnumFacing, offset: Float, lastYaw: Float): MovingObjectPosition? {
         if (!rayCast) {
-            val center = RotationUtil.getRotations(pos, facing) ?: return null
-            aimYaw = center[0]
-            aimPitch = center[1]
+            val center = RotationUtils.getRotations(pos, facing)
+            aimYaw = center.yaw
+            aimPitch = center.pitch
             ++aimVersion
             val point = Vec3(
                 pos.x + 0.5 + facing.frontOffsetX * 0.5,

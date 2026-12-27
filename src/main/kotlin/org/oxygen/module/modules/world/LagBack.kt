@@ -7,7 +7,6 @@ import org.oxygen.event.events.PacketEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.module.modules.movement.Fly
-import org.oxygen.module.setting.BooleanValue
 import net.minecraft.network.play.server.S08PacketPlayerPosLook
 import org.oxygen.module.modules.client.Notification
 import org.oxygen.module.modules.movement.Speed
@@ -15,8 +14,8 @@ import org.oxygen.module.modules.movement.Speed
 @ModuleInfo(name = "LagBack", category = Category.World)
 class LagBack: Module() {
 
-    val flyCheck by setting(BooleanValue("FlyCheck", true))
-    val speedCheck by setting(BooleanValue("SpeedCheck", true))
+    val flyCheck by booleanSetting("FlyCheck", true)
+    val speedCheck by booleanSetting("SpeedCheck", true)
 
     @EventTarget
     fun onPacket(event: PacketEvent) {

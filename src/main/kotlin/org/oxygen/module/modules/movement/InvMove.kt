@@ -5,19 +5,18 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.module.setting.ModeValue
 import net.minecraft.client.gui.GuiChat
 import net.minecraft.client.settings.KeyBinding
 import net.minecraft.item.Item
 import net.minecraft.item.ItemFood
 import net.minecraft.item.ItemSword
-import net.minecraft.network.play.client.C09PacketHeldItemChange
+import org.oxygen.utils.inventory.SilentHotbar
 import org.lwjgl.input.Keyboard
 
 @ModuleInfo(name = "InvMove", category = Category.Movement)
 class InvMove : Module() {
 
-    val modeValue by setting(ModeValue("Mode", "Normal", arrayOf("Normal", "Hypixel")))
+    val modeValue by modeSetting("Mode", "Normal", arrayOf("Normal", "Hypixel"))
 
     private var isWalking = false
 
@@ -34,7 +33,7 @@ class InvMove : Module() {
                         i++
                     }
                     if (i == 8 && Item.getIdFromItem(mc.thePlayer.inventory.getStackInSlot(8).item) == 345) i--
-                    mc.thePlayer.sendQueue.addToSendQueue(C09PacketHeldItemChange(i))
+                    SilentHotbar.sendRawHeldSlotChange(i)
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
@@ -50,7 +49,7 @@ class InvMove : Module() {
         } else {
             if (isWalking) {
                 if (modeValue == "Hypixel") {
-                    mc.thePlayer.sendQueue.addToSendQueue(C09PacketHeldItemChange(mc.thePlayer.inventory.currentItem))
+                    SilentHotbar.sendRawHeldSlotChange(mc.thePlayer.inventory.currentItem)
                 }
                 isWalking = false
             }

@@ -10,7 +10,6 @@ import org.oxygen.injection.interfaces.IEntityPlayerSP
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.module.setting.ModeValue
 import org.oxygen.utils.PlayerUtils
 import org.oxygen.utils.other.MathUtils
 import net.minecraft.potion.Potion
@@ -24,7 +23,7 @@ import kotlin.math.sqrt
 @ModuleInfo(name = "Speed", category = Category.Movement)
 class Speed : Module() {
 
-    private val modeValue by setting(ModeValue("Mode", "NCPBhop", arrayOf("NCPBhop")))
+    private val modeValue by modeSetting("Mode", "NCPBhop", arrayOf("NCPBhop"))
 
     private var lastDist = 0.0
     private var stage = 0
@@ -97,7 +96,7 @@ class Speed : Module() {
                 } else {
                     if (this.mc.theWorld.getCollidingBoundingBoxes(
                             this.mc.thePlayer,
-                            this.mc.thePlayer.getEntityBoundingBox().offset(0.0, this.mc.thePlayer.motionY, 0.0)
+                            this.mc.thePlayer.entityBoundingBox.offset(0.0, this.mc.thePlayer.motionY, 0.0)
                         ).isNotEmpty() || this.mc.thePlayer.onGround
                     ) {
                         this.stage = if (PlayerUtils.isMoving()) 1 else 0
@@ -118,7 +117,7 @@ class Speed : Module() {
             val strafe = mc.thePlayer.movementInput.moveStrafe
             val circleStrafe = ts != null && ts.canStrafe() && strafe == 0.0f && forward > 0.0f
             if (circleStrafe) {
-                val targetYaw = ts!!.getTargetYaw(mc.thePlayer.rotationYaw, em.y)
+                val targetYaw = ts.getTargetYaw(mc.thePlayer.rotationYaw, em.y)
                 val cap = ts.stepsValue.toFloat()
                 var difference = MathHelper.wrapAngleTo180_float(-(currentYaw - targetYaw))
                 if (abs(difference) >= cap) {

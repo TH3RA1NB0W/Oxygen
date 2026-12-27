@@ -3,8 +3,6 @@ package org.oxygen.module.modules.combat
 import org.oxygen.utils.MinecraftWrapper
 
 import org.oxygen.annotations.EventTarget
-import org.oxygen.module.setting.NumberValue
-import org.oxygen.module.setting.ModeValue
 import org.oxygen.event.events.PacketEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
@@ -14,10 +12,10 @@ import net.minecraft.network.play.server.S27PacketExplosion
 
 @ModuleInfo(name = "Velocity", category = Category.Combat)
 class Velocity : Module() {
-    private val percentage by setting(NumberValue("Percentage", 0.0, 0.0, 100.0, 5.0))
-    private val horizontalValue by setting(NumberValue("Horizontal", 0.0, 0.0, 1.0, 0.01))
-    private val verticalValue by setting(NumberValue("Vertical", 0.0, 0.0, 1.0, 0.01))
-    private val mode by setting(ModeValue("Mode", "Normal", arrayOf("Normal", "Simple", "AAC", "AAC2")))
+    private val percentage by numberSetting("Percentage", 0.0, 0.0, 100.0, 5.0)
+    private val horizontalValue by numberSetting("Horizontal", 0.0, 0.0, 1.0, 0.01)
+    private val verticalValue by numberSetting("Vertical", 0.0, 0.0, 1.0, 0.01)
+    private val mode by modeSetting("Mode", "Normal", arrayOf("Normal", "Simple", "AAC", "AAC2"))
 
     @EventTarget
     private fun onPacketReceive(event: PacketEvent) {

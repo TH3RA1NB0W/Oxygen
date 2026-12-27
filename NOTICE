@@ -1,0 +1,22 @@
+Oxygen-1.8.9
+Font rendering — SLUG algorithm attribution
+===========================================
+
+This project implements vector glyph rendering based on the Slug algorithm
+designed by Eric Lengyel.
+
+  - The Slug patent (US 10,373,352 B1) was dedicated to the public domain by
+    its author on 2026-03-17.
+  - Reference implementation and shaders: https://github.com/EricLengyel/Slug
+    Copyright (c) Eric Lengyel. The reference shaders are distributed under
+    the MIT License (SlugPixelShader.hlsl) and MIT OR Apache-2.0
+    (SlugVertexShader.hlsl). See the upstream repository for full license
+    texts.
+  - Our GLSL 120 shaders (src/main/resources/assets/oxygen/shaders/font/),
+    glyph data packer and renderer are an independent implementation written
+    for Minecraft 1.8.9 / OpenGL 2.1, based on the public algorithm
+    description, the blog "A Decade of Slug" and the MIT-licensed reference
+    shaders' specifications. They do not include the commercial Slug Library.
+
+We gratefully credit Eric Lengyel for contributing the Slug algorithm to the
+public domain and for publishing the reference shaders.

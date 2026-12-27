@@ -7,7 +7,7 @@ import org.oxygen.module.modules.client.Rotations;
 import org.oxygen.module.modules.render.Nametags;
 import org.oxygen.module.modules.render.TrueSight;
 import org.oxygen.utils.EntityUtils;
-import org.oxygen.utils.render.OutlineRenderer;
+import org.oxygen.graphics.render3d.effects.OutlineRenderer;
 import org.oxygen.utils.rotation.RotationManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.ModelBase;

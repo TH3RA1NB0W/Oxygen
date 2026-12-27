@@ -5,23 +5,20 @@ import org.oxygen.event.events.Render3DEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ModeValue
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import org.oxygen.utils.render.RenderUtil
 import net.minecraft.tileentity.TileEntityChest
 import net.minecraft.util.AxisAlignedBB
 import net.minecraft.util.Vec3
-import org.lwjgl.opengl.GL11
 import java.awt.Color
 
 @ModuleInfo(name = "ChestESP", category = Category.Render)
 class ChestESP : Module() {
 
-    val modeValue by setting(ModeValue("Mode", "2D", arrayOf("2D", "Box")))
-    val chest by setting(BooleanValue( "Chest", true))
-    val enderChest by setting(BooleanValue( "EnderChest", true))
-
-    val chestESPColours: Color = Color(-14848033).brighter()
+    val modeValue by modeSetting("Mode", "2D", arrayOf("2D", "Box"))
+    val chest by booleanSetting( "Chest", true)
+    val enderChest by booleanSetting( "EnderChest", true)
+    val chestESPColours by colorSetting("Color", Color(-14848033).rgb)
 
     @EventTarget
     private fun onEvent(e: Render3DEvent) {
@@ -36,8 +33,8 @@ class ChestESP : Module() {
 
     private fun drawESPOnStorage(chest: TileEntityChest, x: Double, y: Double, z: Double) {
         assert(!chest.isLocked)
-        var vec = Vec3(0.0, 0.0, 0.0)
-        var vec2 = Vec3(0.0, 0.0, 0.0)
+        var vec: Vec3
+        var vec2: Vec3
         if (chest.adjacentChestZNeg != null) {
             vec = Vec3(x + 0.0625, y, z - 0.9375)
             vec2 = Vec3(x + 0.9375, y + 0.875, z + 0.9375)
@@ -50,22 +47,22 @@ class ChestESP : Module() {
         } else {
             return
         }
-        GL11.glPushMatrix()
-        RenderUtil.pre3D()
-        mc.entityRenderer.setupCameraTransform(mc.timer.renderPartialTicks, 2)
-        if (chest.chestType == 1) {
-            GL11.glColor4d(0.7, 0.1, 0.1, 0.5)
+        val rm = mc.renderManager
+        val vx = rm.viewerPosX
+        val vy = rm.viewerPosY
+        val vz = rm.viewerPosZ
+        val argb = if (chest.chestType == 1) {
+            Color(0.7f, 0.1f, 0.1f, 0.5f).rgb
         } else {
-            RenderUtil.color(RenderUtil.reAlpha(Color(-14848033).brighter().rgb, 0.35f))
+            RenderUtil.reAlpha(chestESPColours, 0.35f)
         }
-        RenderUtil.drawBoundingBox(AxisAlignedBB(vec.xCoord - mc.renderManager.renderPosX,
-            vec.yCoord - mc.renderManager.renderPosY,
-            vec.zCoord - mc.renderManager.renderPosZ,
-            vec2.xCoord - mc.renderManager.renderPosX,
-            vec2.yCoord - mc.renderManager.renderPosY,
-            vec2.zCoord - mc.renderManager.renderPosZ))
-        GL11.glColor4f(0.0f, 0.0f, 0.0f, 1.0f)
-        RenderUtil.post3D()
-        GL11.glPopMatrix()
+        WorldRenderer3D.filledBox(
+            AxisAlignedBB(
+                vec.xCoord - vx, vec.yCoord - vy, vec.zCoord - vz,
+                vec2.xCoord - vx, vec2.yCoord - vy, vec2.zCoord - vz
+            ),
+            argb,
+            false
+        )
     }
 }

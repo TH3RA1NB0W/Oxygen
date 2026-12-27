@@ -10,8 +10,6 @@ import org.oxygen.injection.interfaces.INetworkManager
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.module.SubMode
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.MoveUtils
 import org.oxygen.utils.PacketUtils
 import org.oxygen.utils.timer.DelayTimer
@@ -214,13 +212,13 @@ private class OldHypixelMode : SubMode("OldHypixel") {
 
 private class OldHypixel2Mode : SubMode("OldHypixel2") {
 
-    private val hypixelSpeed by setting(NumberValue("Speed", 4.5, 1.0, 7.0, 0.1))
-    private val hypixelTimer by setting(NumberValue("Timer", 2.0, 1.0, 7.0, 0.1))
-    private val hypixelTimerDuration by setting(NumberValue("TimerDuration", 400.0, 0.0, 1000.0, 50.0))
-    private val hypixelDamage by setting(BooleanValue("Damage", true))
-    private val hypixelTimerBoost by setting(BooleanValue("TimerBoost", true))
-    private val hypixelBoost by setting(BooleanValue("Boost", true))
-    private val hypixelViewBob by setting(BooleanValue("ViewBob", false))
+    private val hypixelSpeed by numberSetting("Speed", 4.5, 1.0, 7.0, 0.1)
+    private val hypixelTimer by numberSetting("Timer", 2.0, 1.0, 7.0, 0.1)
+    private val hypixelTimerDuration by numberSetting("TimerDuration", 400.0, 0.0, 1000.0, 50.0)
+    private val hypixelDamage by booleanSetting("Damage", true)
+    private val hypixelTimerBoost by booleanSetting("TimerBoost", true)
+    private val hypixelBoost by booleanSetting("Boost", true)
+    private val hypixelViewBob by booleanSetting("ViewBob", false)
 
     private var fastFlew = 0
     private var hypixelOldValue = 0.0
@@ -372,11 +370,11 @@ private abstract class RewoundSubMode(name: String) : SubMode(name) {
 
 private class RewoundMode : RewoundSubMode("Rewound") {
 
-    private val rewoundSpeed by setting(NumberValue("RewoundSpeed", 4.2, 3.5, 5.5, 0.05))
-    private val rewoundDecay by setting(NumberValue("RewoundDecay", 159.0, 159.0, 600.0, 1.0))
-    private val rewoundBoostTimer by setting(NumberValue("RewoundBoostTimer", 2.0, 1.0, 3.5, 0.1))
-    private val rewoundBoostTicks by setting(NumberValue("RewoundBoostTicks", 15.0, 1.0, 40.0, 1.0))
-    private val rewoundTimer by setting(BooleanValue("RewoundTimer", false))
+    private val rewoundSpeed by numberSetting("RewoundSpeed", 4.2, 3.5, 5.5, 0.05)
+    private val rewoundDecay by numberSetting("RewoundDecay", 159.0, 159.0, 600.0, 1.0)
+    private val rewoundBoostTimer by numberSetting("RewoundBoostTimer", 2.0, 1.0, 3.5, 0.1)
+    private val rewoundBoostTicks by numberSetting("RewoundBoostTicks", 15.0, 1.0, 40.0, 1.0)
+    private val rewoundTimer by booleanSetting("RewoundTimer", false)
 
     @Volatile
     private var moveSpeed: Double = 0.0
@@ -527,9 +525,9 @@ private class RewoundMode : RewoundSubMode("Rewound") {
 
 private class RewoundSetbackMode : RewoundSubMode("RewoundSetback") {
 
-    private val setbackSpeed by setting(NumberValue("RewoundSetbackSpeed", 1.0, 0.1, 5.0, 0.1))
-    private val setbackDuration by setting(NumberValue("RewoundSetbackDuration", 3000.0, 500.0, 10000.0, 100.0))
-    private val setbackTimer by setting(NumberValue("RewoundSetbackTimer", 2.0, 1.0, 5.0, 0.1))
+    private val setbackSpeed by numberSetting("RewoundSetbackSpeed", 1.0, 0.1, 5.0, 0.1)
+    private val setbackDuration by numberSetting("RewoundSetbackDuration", 3000.0, 500.0, 10000.0, 100.0)
+    private val setbackTimer by numberSetting("RewoundSetbackTimer", 2.0, 1.0, 5.0, 0.1)
 
     @Volatile
     private var stage: Int = STAGE_JUMP

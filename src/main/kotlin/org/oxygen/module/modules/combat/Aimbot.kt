@@ -5,8 +5,6 @@ import org.oxygen.event.events.StrafeEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.EntityUtils
 import org.oxygen.utils.RandomUtils
 import org.oxygen.utils.extensions.getDistanceToEntityBox
@@ -18,13 +16,13 @@ import kotlin.random.Random
 @ModuleInfo(name = "Aimbot", category = Category.Combat)
 class Aimbot : Module() {
 
-    private val rangeValue by setting(NumberValue("Range", 4.4, 1.0, 8.0, 0.1))
-    private val turnSpeedValue by setting(NumberValue("TurnSpeed", 2.0, 1.0, 180.0, 1.0))
-    private val fovValue by setting(NumberValue("FOV", 180.0, 1.0, 180.0, 1.0))
-    private val centerValue by setting(BooleanValue("Center", false))
-    private val lockValue by setting(BooleanValue("Lock", true))
-    private val onClickValue by setting(BooleanValue("OnClick", false))
-    private val jitterValue by setting(BooleanValue("Jitter", false))
+    private val rangeValue by numberSetting("Range", 4.4, 1.0, 8.0, 0.1)
+    private val turnSpeedValue by numberSetting("TurnSpeed", 2.0, 1.0, 180.0, 1.0)
+    private val fovValue by numberSetting("FOV", 180.0, 1.0, 180.0, 1.0)
+    private val centerValue by booleanSetting("Center", false)
+    private val lockValue by booleanSetting("Lock", true)
+    private val onClickValue by booleanSetting("OnClick", false)
+    private val jitterValue by booleanSetting("Jitter", false)
 
     private val clickTimer = MSTimer()
 
@@ -56,7 +54,7 @@ class Aimbot : Module() {
                 RotationUtils.toRotation(RotationUtils.getCenter(entity.entityBoundingBox), true)
             } else {
                 RotationUtils.searchCenter(entity.entityBoundingBox, false, false, true,
-                    false).rotation
+                    false)?.rotation ?: return
             },
             (turnSpeedValue + Math.random()).toFloat()
         )

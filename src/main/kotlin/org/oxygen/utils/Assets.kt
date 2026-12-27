@@ -24,10 +24,8 @@ object Assets {
 
     private val loadedTextures = ConcurrentHashMap<String, ResourceLocation>()
 
-    @JvmStatic
     fun stream(path: String): InputStream? = Assets::class.java.getResourceAsStream(ROOT + path)
 
-    @JvmStatic
     fun exists(path: String): Boolean = stream(path)?.use { true } ?: false
 
     /**
@@ -35,7 +33,6 @@ object Assets {
      * 需在客户端线程调用（涉及 GL 上传）。重复调用返回同一个 ResourceLocation。
      * 资源缺失或解码失败时注册一张透明占位贴图并返回其位置，避免每帧抛异常刷屏。
      */
-    @JvmStatic
     fun texture(path: String): ResourceLocation {
         loadedTextures[path]?.let { return it }
         val stream = stream(path)

@@ -2,12 +2,10 @@ package org.oxygen.module.modules.combat
 
 import org.oxygen.annotations.EventTarget
 import org.oxygen.annotations.ModuleInfo
+import org.oxygen.event.events.MotionEvent
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.EntityUtils
 import org.oxygen.utils.rotation.Rotation
 import org.oxygen.utils.rotation.RotationManager
@@ -28,12 +26,16 @@ import kotlin.math.sqrt
 @ModuleInfo(name = "BowAimBot", category = Category.Combat)
 class BowAimBot : Module() {
 
-    private val rotationMode by setting(ModeValue("Rotation", "Silent", arrayOf("Silent", "Client")))
-    private val predictTicks by setting(NumberValue("PredictTicks", 2.0, 0.0, 20.0, 1.0))
-    private val bowFov by setting(NumberValue("BowFOV", 90.0, 10.0, 360.0, 1.0))
-    private val bowRange by setting(NumberValue("BowRange", 64.0, 8.0, 128.0, 1.0))
-    private val bowSmooth by setting(NumberValue("BowSmooth", 30.0, 5.0, 100.0, 1.0))
-    private val ignoreWalls by setting(BooleanValue("IgnoreWalls", true))
+    private val rotationMode by modeSetting("Rotation", "Silent", arrayOf("Silent", "Client"))
+    private val predictTicks by numberSetting("PredictTicks", 2.0, 0.0, 20.0, 1.0)
+    private val bowFov by numberSetting("BowFOV", 90.0, 10.0, 360.0, 1.0)
+    private val bowRange by numberSetting("BowRange", 64.0, 8.0, 128.0, 1.0)
+    private val bowSmooth by numberSetting("BowSmooth", 30.0, 5.0, 100.0, 1.0)
+    private val ignoreWalls by booleanSetting("IgnoreWalls", true)
+
+    private var pendingPrevYaw = 0f
+    private var pendingPrevPitch = 0f
+    private var restoreClientPrev = false
 
     override fun onEnable() {
         resetState()
@@ -44,10 +46,26 @@ class BowAimBot : Module() {
     }
 
     private fun resetState() {
+        restoreClientPrev = false
+    }
+
+    /**
+     * UpdateEvent runs at the HEAD of EntityPlayerSP.onUpdate, before EntityLivingBase.onEntityUpdate
+     * copies rotationYaw/Pitch into prevRotationYaw/Pitch. Restore the previous tick's rotation here
+     * (after the vanilla copy) so the camera interpolates with partialTicks instead of stepping at 20 tps.
+     */
+    @EventTarget
+    private fun onMotion(event: MotionEvent) {
+        if (event.motionType != MotionEvent.MotionType.PRE || !restoreClientPrev) return
+        val player = this.player ?: return
+        player.prevRotationYaw = pendingPrevYaw
+        player.prevRotationPitch = pendingPrevPitch
+        restoreClientPrev = false
     }
 
     @EventTarget
     private fun onUpdate(event: UpdateEvent) {
+        restoreClientPrev = false
         val player = this.player ?: return
 
         val useItem = player.itemInUse
@@ -93,10 +111,15 @@ class BowAimBot : Module() {
         if (!solved) return
 
         if (rotationMode.equals("Client", ignoreCase = true)) {
-            val current = Rotation(player.rotationYaw, player.rotationPitch)
+            val oldYaw = player.rotationYaw
+            val oldPitch = player.rotationPitch
+            val current = Rotation(oldYaw, oldPitch)
             val step = RotationUtils.move(current, Rotation(aimYaw, aimPitch), bowSmooth)
-            player.rotationYaw = current.yaw + step.yaw
-            player.rotationPitch = (current.pitch + step.pitch).coerceIn(-90.0f, 90.0f)
+            player.rotationYaw = oldYaw + step.yaw
+            player.rotationPitch = (oldPitch + step.pitch).coerceIn(-90.0f, 90.0f)
+            pendingPrevYaw = oldYaw
+            pendingPrevPitch = oldPitch
+            restoreClientPrev = true
         } else {
             RotationManager.setRotations(
                 Rotation(aimYaw, aimPitch),

@@ -10,8 +10,6 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.event.events.WorldChangeEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.module.setting.Setting
 import com.mojang.authlib.GameProfile
 import net.minecraft.entity.Entity
@@ -26,48 +24,37 @@ import net.minecraft.network.play.server.S0BPacketAnimation
 import net.minecraft.network.play.server.S13PacketDestroyEntities
 import net.minecraft.network.play.server.S14PacketEntity
 import net.minecraft.network.play.server.S20PacketEntityProperties
+import org.oxygen.module.setting.settings.ListSelectionMode
 import kotlin.math.abs
 
 @ModuleInfo(name = "AntiBot", category = Category.Combat)
 class AntiBot : Module() {
 
-    private val literalNpc by setting(BooleanValue("Literal NPC", false))
-    private val notInTabList by setting(BooleanValue("Not In Tab List", false))
+    private val literalNpc by booleanSetting("Literal NPC", false)
+    private val notInTabList by booleanSetting("Not In Tab List", false)
 
-    private val invalidGround by setting(BooleanValue("Invalid Ground", true))
-    private val invalidGroundVl by setting(
-        NumberValue("Invalid Ground VL", 10.0, 1.0, 50.0, 1.0, { invalidGround })
+    private val invalidGround by booleanSetting("Invalid Ground", true)
+    private val invalidGroundVl by numberSetting("Invalid Ground VL", 10.0, 1.0, 50.0, 1.0, { invalidGround })
+
+    private val alwaysInRadiusEnabled by booleanSetting("Always In Radius", false)
+    private val alwaysInRadiusRange by numberSetting("Radius Range", 20.0, 5.0, 30.0, 1.0, { alwaysInRadiusEnabled })
+
+    private val ageCheck by booleanSetting("Age Check", false)
+    private val ageMinimum by numberSetting("Age Minimum", 20.0, 0.0, 120.0, 1.0, { ageCheck })
+
+    private val armorCheck by booleanSetting("Armor Check", false)
+
+    private val nameCheck by booleanSetting("Name Check", true)
+    private val nameMinLength by numberSetting("Name Min Length", 3.0, 1.0, 32.0, 1.0, { nameCheck })
+    private val nameMaxLength by numberSetting("Name Max Length", 16.0, 1.0, 32.0, 1.0, { nameCheck })
+
+    private val conditions by listSetting("Conditions",
+        arrayOf(
+            "Duplicate", "No Game Mode", "Illegal Pitch", "Fake Entity ID",
+            "Need Hit", "Illegal Health", "Swung", "Critted", "Attributes"
+        ), ListSelectionMode.MULTIPLE,
+        arrayOf("No Game Mode", "Illegal Pitch", "Fake Entity ID")
     )
-
-    private val alwaysInRadiusEnabled by setting(BooleanValue("Always In Radius", false))
-    private val alwaysInRadiusRange by setting(
-        NumberValue("Radius Range", 20.0, 5.0, 30.0, 1.0, { alwaysInRadiusEnabled })
-    )
-
-    private val ageCheck by setting(BooleanValue("Age Check", false))
-    private val ageMinimum by setting(
-        NumberValue("Age Minimum", 20.0, 0.0, 120.0, 1.0, { ageCheck })
-    )
-
-    private val armorCheck by setting(BooleanValue("Armor Check", false))
-
-    private val nameCheck by setting(BooleanValue("Name Check", true))
-    private val nameMinLength by setting(
-        NumberValue("Name Min Length", 3.0, 1.0, 32.0, 1.0, { nameCheck })
-    )
-    private val nameMaxLength by setting(
-        NumberValue("Name Max Length", 16.0, 1.0, 32.0, 1.0, { nameCheck })
-    )
-
-    private val conditionDuplicate by setting(BooleanValue("Duplicate", false))
-    private val conditionNoGameMode by setting(BooleanValue("No Game Mode", true))
-    private val conditionIllegalPitch by setting(BooleanValue("Illegal Pitch", true))
-    private val conditionFakeEntityId by setting(BooleanValue("Fake Entity ID", true))
-    private val conditionNeedHit by setting(BooleanValue("Need Hit", false))
-    private val conditionIllegalHealth by setting(BooleanValue("Illegal Health", false))
-    private val conditionSwung by setting(BooleanValue("Swung", false))
-    private val conditionCritted by setting(BooleanValue("Critted", false))
-    private val conditionAttributes by setting(BooleanValue("Attributes", false))
 
     private val flyingSet = HashMap<Int, Int>()
     private val notAlwaysInRadiusSet = HashSet<Int>()
@@ -118,18 +105,18 @@ class AntiBot : Module() {
         if (armorCheck && armorSet.contains(id)) return true
         if (nameCheck && hasInvalidName(entity)) return true
 
-        if (conditionDuplicate && isADuplicate(entity.gameProfile)) return true
-        if (conditionNoGameMode && hasNoGameMode(entity)) return true
-        if (conditionIllegalPitch && abs(entity.rotationPitch) > 90.0f) return true
-        if (conditionFakeEntityId && (id < 0 || id > 1_000_000_000)) return true
-        if (conditionNeedHit && !hitSet.contains(id)) return true
-        if (conditionIllegalHealth) {
+        if (conditions.contains("Duplicate") && isADuplicate(entity.gameProfile)) return true
+        if (conditions.contains("No Game Mode") && hasNoGameMode(entity)) return true
+        if (conditions.contains("Illegal Pitch") && abs(entity.rotationPitch) > 90.0f) return true
+        if (conditions.contains("Fake Entity ID") && (id < 0 || id > 1_000_000_000)) return true
+        if (conditions.contains("Need Hit") && !hitSet.contains(id)) return true
+        if (conditions.contains("Illegal Health")) {
             val player = mc.thePlayer
             if (player != null && entity.health > player.maxHealth) return true
         }
-        if (conditionSwung && !swungSet.contains(id)) return true
-        if (conditionCritted && !crittedSet.contains(id)) return true
-        if (conditionAttributes && !attributesSet.contains(id)) return true
+        if (conditions.contains("Swung") && !swungSet.contains(id)) return true
+        if (conditions.contains("Critted") && !crittedSet.contains(id)) return true
+        if (conditions.contains("Attributes") && !attributesSet.contains(id)) return true
 
         return false
     }

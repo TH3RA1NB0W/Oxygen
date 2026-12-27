@@ -7,17 +7,15 @@ import org.oxygen.annotations.EventTarget
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.MotionEvent
 import org.oxygen.event.events.Render3DEvent
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.module.modules.combat.KillAura
 import org.oxygen.module.modules.world.Scaffold
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ItemSetting
-import org.oxygen.module.setting.ItemType
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
+import org.oxygen.utils.inventory.SilentHotbar
+import org.oxygen.module.setting.settings.ItemSetting
+import org.oxygen.module.setting.settings.ItemType
 import org.oxygen.module.setting.Setting
-import org.oxygen.utils.render.RenderUtil
 import org.oxygen.utils.rotation.Rotation
 import org.oxygen.utils.rotation.RotationManager
 import org.oxygen.utils.rotation.RotationPriority
@@ -39,7 +37,6 @@ import net.minecraft.enchantment.EnchantmentHelper
 import net.minecraft.init.Blocks
 import net.minecraft.item.ItemStack
 import net.minecraft.network.play.client.C07PacketPlayerDigging
-import net.minecraft.network.play.client.C09PacketHeldItemChange
 import net.minecraft.potion.Potion
 import net.minecraft.util.AxisAlignedBB
 import net.minecraft.util.BlockPos
@@ -47,7 +44,6 @@ import net.minecraft.util.EnumFacing
 import net.minecraft.util.MathHelper
 import net.minecraft.util.MovingObjectPosition
 import net.minecraft.util.Vec3
-import org.lwjgl.opengl.GL11
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
@@ -56,26 +52,20 @@ import kotlin.math.sqrt
 @ModuleInfo(name = "BlockBreaker", category = Category.Player)
 class BlockBreaker : Module() {
 
-    private val mode by setting(ModeValue("Mode", "Legit", arrayOf("Legit", "Instant", "Aggressive")))
-    private val blocksSetting = setting(
-        ItemSetting(
+    private val mode by modeSetting("Mode", "Legit", arrayOf("Legit", "Instant", "Aggressive"))
+    private val blocksSetting = itemSetting(
             "Blocks", ItemType.BLOCK,
             listOfNotNull(ItemSetting.stackForBlock(Blocks.bed))
         )
-    )
-    private val range by setting(NumberValue("Range", 4.5, 1.0, 20.0, 0.1))
-    private val fov by setting(NumberValue("FOV", 360.0, 10.0, 360.0, 10.0))
-    private val delay by setting(
-        NumberValue("Delay", 50.0, 0.0, 1000.0, 10.0, Setting.Visibility { !mode.equals("Legit", true) })
-    )
-    private val breakNearBlock by setting(BooleanValue("BreakNearBlock", true))
-    private val throughWalls by setting(BooleanValue("ThroughWalls", false))
-    private val rotate by setting(BooleanValue("Rotate", true))
-    private val rotationSpeed by setting(
-        NumberValue("RotationSpeed", 180.0, 10.0, 180.0, 10.0, Setting.Visibility { rotate })
-    )
-    private val swing by setting(BooleanValue("Swing", true))
-    private val esp by setting(BooleanValue("ESP", true))
+    private val range by numberSetting("Range", 4.5, 1.0, 20.0, 0.1)
+    private val fov by numberSetting("FOV", 360.0, 10.0, 360.0, 10.0)
+    private val delay by numberSetting("Delay", 50.0, 0.0, 1000.0, 10.0, Setting.Visibility { !mode.equals("Legit", true) })
+    private val breakNearBlock by booleanSetting("BreakNearBlock", true)
+    private val throughWalls by booleanSetting("ThroughWalls", false)
+    private val rotate by booleanSetting("Rotate", true)
+    private val rotationSpeed by numberSetting("RotationSpeed", 180.0, 10.0, 180.0, 10.0, Setting.Visibility { rotate })
+    private val swing by booleanSetting("Swing", true)
+    private val esp by booleanSetting("ESP", true)
 
     private data class BreakTarget(
         val pos: BlockPos,
@@ -162,27 +152,9 @@ class BlockBreaker : Module() {
             t.pos.x - rm.viewerPosX, t.pos.y - rm.viewerPosY, t.pos.z - rm.viewerPosZ,
             t.pos.x + 1.0 - rm.viewerPosX, t.pos.y + h - rm.viewerPosY, t.pos.z + 1.0 - rm.viewerPosZ
         )
-        GL11.glPushMatrix()
-        GL11.glEnable(3042)
-        GL11.glBlendFunc(770, 771)
-        GL11.glDisable(3553)
-        GL11.glEnable(2848)
-        GL11.glDisable(2929)
-        GL11.glDepthMask(false)
-
-        GL11.glColor4f(1f, 0.15f, 0.15f, 0.15f)
-        RenderUtil.drawBoundingBox(box)
-        GL11.glColor4f(1f, 0.15f, 0.15f, 0.9f)
-        GL11.glLineWidth(1.0f)
-        RenderUtil.drawOutlinedBoundingBox(box)
-
-        GL11.glDisable(2848)
-        GL11.glEnable(3553)
-        GL11.glEnable(2929)
-        GL11.glDepthMask(true)
-        GL11.glDisable(3042)
-        GL11.glPopMatrix()
-        GL11.glColor4f(1f, 1f, 1f, 1f)
+        // filled 15% / outline 90% red, through walls
+        WorldRenderer3D.filledBox(box, 0x26FF2626, false)
+        WorldRenderer3D.outlinedBox(box, 0xE6FF2626.toInt(), 1.0f, false)
     }
 
     private fun handleLegit(t: BreakTarget) {
@@ -274,7 +246,7 @@ class BlockBreaker : Module() {
     }
 
     private fun sendHeldSlot(slot: Int) {
-        mc.netHandler.addToSendQueue(C09PacketHeldItemChange(slot))
+        SilentHotbar.sendRawHeldSlotChange(slot)
     }
 
     private fun findBestInstantToolSlot(block: Block, held: ItemStack?): Int {

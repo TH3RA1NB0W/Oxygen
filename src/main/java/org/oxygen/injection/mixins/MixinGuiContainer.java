@@ -1,7 +1,6 @@
 package org.oxygen.injection.mixins;
 
-import org.oxygen.Oxygen;
-import org.oxygen.module.modules.client.HUD;
+import org.oxygen.managers.HudManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.inventory.GuiContainer;
@@ -43,8 +42,7 @@ public class MixinGuiContainer {
 			target = "Lnet/minecraft/client/gui/inventory/GuiContainer;drawGuiContainerBackgroundLayer(FII)V",
 			shift = At.Shift.BEFORE))
 	private void oxygen$scaleBackground(int mouseX, int mouseY, float partialTicks, CallbackInfo ci) {
-		HUD hud = (HUD) Oxygen.INSTANCE.moduleManager.getModule(HUD.class);
-        if (hud != null && hud.getGuiAnimation()) {
+		if (HudManager.isGuiAnimationEnabled()) {
             float scale = this.oxygen$advance();
             this.oxygen$frameScale = scale;
             if (scale < 1.0F) {

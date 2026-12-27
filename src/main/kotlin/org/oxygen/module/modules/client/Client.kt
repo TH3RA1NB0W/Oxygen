@@ -3,37 +3,30 @@ package org.oxygen.module.modules.client
 import org.oxygen.Oxygen
 import org.oxygen.accounts.AccountExecutor
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.gui.hud.HudManager
-import org.oxygen.gui.hud.NotificationHudElement
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ListSelectionMode
-import org.oxygen.module.setting.ListValue
+import org.oxygen.module.setting.settings.ListSelectionMode
+import org.oxygen.module.setting.settings.ListSetting
 
 @ModuleInfo(name = "Client", category = Category.ClientSetting, noSetEnable = true)
 class Client : Module() {
 
-    val customFontSetting: ListValue = setting(
-        ListValue(
+    val customFontSetting: ListSetting = listSetting(
             "CustomFont",
             arrayOf(DEFAULT_FONT_OPTION),
             ListSelectionMode.SINGLE,
             arrayOf(DEFAULT_FONT_OPTION),
             onChanged = { Oxygen.fontmanager.reload() }
         )
-    )
 
-    val targetEntitySetting: ListValue = setting(
-        ListValue(
+    val targetEntitySetting: ListSetting = listSetting(
             "TargetEntity",
             arrayOf("Players", "Mobs", "Animals", "Invisibles", "Dead"),
             ListSelectionMode.MULTIPLE,
             arrayOf("Players")
         )
-    )
 
-    val notification by setting(BooleanValue("Notification", true))
+    val notification by booleanSetting("Notification", true)
 
     val customFontName: String
         get() = customFontSetting.selected() ?: DEFAULT_FONT_OPTION
@@ -41,7 +34,6 @@ class Client : Module() {
     init {
         updateFontOptions(Oxygen.fontmanager.scanCustomFonts())
         refreshFontsAsync()
-        HudManager.register(NotificationHudElement(this))
     }
 
     fun targetEnabled(option: String): Boolean = targetEntitySetting.isSelected(option)

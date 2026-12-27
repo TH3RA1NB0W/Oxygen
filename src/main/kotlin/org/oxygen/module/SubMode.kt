@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A switchable sub-mode owned by a [Module.setSubModes] module.
- * Settings declared via [setting] are exposed on the parent module only while this sub-mode is selected.
+ * Settings declared via the typed setting builders are exposed on the parent module only while this sub-mode is selected.
  */
 abstract class SubMode(val name: String) : SettingHost, MinecraftContext {
 

@@ -4,7 +4,6 @@ import org.oxygen.module.Module
 import org.oxygen.module.modules.client.Client
 import org.oxygen.module.modules.client.ClickGui
 import org.oxygen.module.modules.client.Demo
-import org.oxygen.module.modules.client.HUD
 import org.oxygen.module.modules.combat.*
 import org.oxygen.module.modules.client.Rotations
 import org.oxygen.module.modules.render.*
@@ -46,6 +45,7 @@ class ModuleManager {
         addModule(Sprint())
         addModule(Phase())
         addModule(TargetStrafe())
+        addModule(AutoJump())
 
         addModule(Animation())
         addModule(BetterChat())
@@ -56,12 +56,9 @@ class ModuleManager {
         addModule(ESP())
         addModule(Fullbright())
         addModule(ItemPhysic())
-        addModule(KeyStrokes)
         addModule(MoreParticle())
         addModule(Nametags())
         addModule(Projectiles())
-        addModule(Scoreboard())
-        addModule(TargetHUD())
         addModule(TrueSight)
 
         addModule(AntiVoid())
@@ -84,7 +81,6 @@ class ModuleManager {
         addModule(Client())
         addModule(Rotations)
         addModule(NoCommand())
-        addModule(HUD())
         addModule(ClickGui)
     }
 

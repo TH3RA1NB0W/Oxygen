@@ -6,9 +6,6 @@ import org.oxygen.event.events.ClickMouseEvent
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.ChestStealerUtils
 import org.oxygen.utils.InventoryActionLock
 import org.oxygen.utils.other.ServerUtils
@@ -22,9 +19,9 @@ import net.minecraft.util.MovingObjectPosition
 @ModuleInfo(name = "ChestStealer", category = Category.Player)
 class ChestStealer : Module() {
 
-    private val mode by setting(ModeValue("Mode", "GUI", arrayOf("GUI", "Silent")))
-    private val delay by setting(NumberValue("Delay", 80.0, 0.0, 1000.0, 10.0))
-    private val onlyNeeded by setting(BooleanValue("OnlyNeeded", true))
+    private val mode by modeSetting("Mode", "GUI", arrayOf("GUI", "Silent"))
+    private val delay by numberSetting("Delay", 80.0, 0.0, 1000.0, 10.0)
+    private val onlyNeeded by booleanSetting("OnlyNeeded", true)
 
     val lootDelay: Double
         get() = delay

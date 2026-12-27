@@ -2,7 +2,7 @@ package org.oxygen.injection.mixins;
 
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraftforge.client.GuiIngameForge;
-import org.oxygen.gui.hud.NativeStatusHud;
+import org.oxygen.gui.hud.elements.NativeStatusHud;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;

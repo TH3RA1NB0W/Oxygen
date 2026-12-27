@@ -1,62 +1,92 @@
 package org.oxygen.file.files
 
-import org.oxygen.Oxygen
-import org.oxygen.annotations.ModuleInfo
-import org.oxygen.file.FileConfig
-import org.oxygen.module.Module
-import org.oxygen.module.setting.ItemSetting
-import org.oxygen.module.setting.Setting
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonPrimitive
-import net.minecraft.item.ItemStack
+import org.oxygen.Oxygen
+import org.oxygen.annotations.ModuleInfo
+import org.oxygen.file.FileConfig
+import org.oxygen.module.Category
+import org.oxygen.module.Module
+import org.oxygen.module.setting.Setting
+import java.io.File
 
+/**
+ * Persists modules whose category is NOT [Category.ClientSetting] (`Module.json` inside a profile dir).
+ * Loading is a two-phase Epsilon-style apply: turn off enabled modules, apply settings/keybinds, then
+ * apply `toggle` last so `onEnable`/`onDisable` and submode sync always observe the loaded settings.
+ * Missing or malformed settings reset to their defaults; files are never rewritten during load.
+ */
 open class ModuleConfig(
     fileName: String = "Module",
-    private val filter: (Module) -> Boolean = { true }
+    private val filter: (Module) -> Boolean = { it.category != Category.ClientSetting }
 ) : FileConfig(fileName) {
 
-    override fun openFile() {
-        val jsonElement = readJsonFile()
-        if (jsonElement == null || !jsonElement.isJsonObject) {
-            Oxygen.logger.warn("[ModuleConfig] ${file.name} 不是有效的 JSON，已重置为默认配置")
+    override fun applyFromDir(dir: File): Boolean {
+        val target = File(dir, fileName)
+        if (!target.isFile) {
             applyJson(JsonObject())
-            saveFile()
-            return
+            return true
         }
-        applyJson(jsonElement.asJsonObject)
+        return applyFromFile(target)
+    }
+
+    override fun applyFromFile(file: File): Boolean {
+        val parsed = readJsonFile(file)
+        if (parsed == null || !parsed.isJsonObject) {
+            Oxygen.logger.warn("[ModuleConfig] ${file.name} 缺失或不是有效 JSON，内存回退默认（保留原文件不覆盖）")
+            applyJson(JsonObject())
+            return false
+        }
+        applyJson(parsed.asJsonObject)
+        return true
     }
 
     protected fun applyJson(jsonObject: JsonObject) {
         val previous = Module.applyingConfig
         Module.applyingConfig = true
         try {
-            for (module in Oxygen.moduleManager.modules) {
-                if (!filter(module)) {
-                    continue
+            val targets = Oxygen.moduleManager.modules.filter { module -> runCatching { filter(module) }.getOrDefault(false) }
+            // Phase 1: disable currently enabled target modules silently before touching settings.
+            for (module in targets) {
+                runCatching {
+                    if (module.toggle) module.toggle = false
+                }.onFailure {
+                    Oxygen.logger.warn("[ModuleConfig] 预重置模块 ${module.name} 失败: ${it.message}")
                 }
-                val info = module.javaClass.getAnnotation(ModuleInfo::class.java)
-                val jsonValue = jsonObject[module.name]?.takeIf { it.isJsonObject }?.asJsonObject
-                if (jsonValue == null) {
-                    module.toggle = info?.toggle ?: false
-                    module.keyCode = info?.keyCode ?: 0
-                    for (setting in module.settings) {
-                        resetSetting(setting)
-                    }
-                    continue
-                }
-                module.toggle = if (jsonValue.has("Toggled")) jsonValue["Toggled"].asBoolean else info?.toggle ?: false
-                module.keyCode = if (jsonValue.has("Key")) jsonValue["Key"].asInt else info?.keyCode ?: 0
-                val settingsObject = if (jsonValue.has("Settings")) {
-                    jsonValue["Settings"].asJsonArray.firstOrNull { it.isJsonObject }?.asJsonObject
-                } else null
-                for (setting in module.settings) {
-                    if (settingsObject != null && settingsObject.has(setting.name)) {
-                        readSetting(setting, settingsObject[setting.name])
+            }
+            // Phase 2: settings + keybind first, toggle last per module.
+            for (module in targets) {
+                try {
+                    val info = module.javaClass.getAnnotation(ModuleInfo::class.java)
+                    val jsonValue = jsonObject.get(module.name)
+                        ?.takeIf { it.isJsonObject }?.asJsonObject
+                    val desiredToggle = if (jsonValue != null && jsonValue.get("Toggled")?.isJsonPrimitive == true) {
+                        runCatching { jsonValue.get("Toggled").asBoolean }.getOrNull() ?: (info?.toggle ?: false)
                     } else {
-                        resetSetting(setting)
+                        info?.toggle ?: false
                     }
+                    val desiredKey = if (jsonValue != null) safeInt(jsonValue.get("Key"), info?.keyCode ?: 0) else (info?.keyCode ?: 0)
+                    val settingsObj = jsonValue?.let { extractSettingsObject(it.get("Settings")) }
+                    for (setting in module.settings) {
+                        val el = settingsObj?.get(setting.name)
+                        val applied = if (el != null) {
+                            try {
+                                SettingJson.read(setting, el)
+                            } catch (e: Exception) {
+                                Oxygen.logger.warn("[ModuleConfig] 读取设置 ${module.name}.${setting.name} 失败: ${e.message}")
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                        if (!applied) resetSetting(setting)
+                    }
+                    module.keyCode = desiredKey
+                    module.toggle = desiredToggle
+                    module.onConfigApplied()
+                } catch (e: Exception) {
+                    Oxygen.logger.warn("[ModuleConfig] 应用模块配置失败: ${e.message}")
                 }
             }
         } finally {
@@ -64,146 +94,34 @@ open class ModuleConfig(
         }
     }
 
+    private fun extractSettingsObject(el: JsonElement?): JsonObject? {
+        if (el == null) return null
+        if (el.isJsonObject) return el.asJsonObject
+        if (el.isJsonArray) return el.asJsonArray.firstOrNull { it.isJsonObject }?.asJsonObject
+        return null
+    }
+
+    private fun safeInt(el: JsonElement?, fallback: Int): Int {
+        if (el == null || !el.isJsonPrimitive) return fallback
+        return runCatching { el.asInt }.getOrNull() ?: fallback
+    }
+
     private fun resetSetting(setting: Setting<*>) {
-        try {
-            setting.reset()
-        } catch (e: Exception) {
-            Oxygen.logger.warn("[ModuleConfig] 重置设置 ${setting.name} 失败: ${e.message}")
-        }
+        runCatching { setting.reset() }
+            .onFailure { Oxygen.logger.warn("[ModuleConfig] 重置设置 ${setting.name} 失败: ${it.message}") }
     }
 
-    private fun readSetting(setting: Setting<*>, element: JsonElement) {
-        try {
-            when {
-                setting.getBooleanValue() != null -> {
-                    if (element.isJsonPrimitive) {
-                        setting.getBooleanValue()!!.value = element.asBoolean
-                    }
-                }
-                setting.getNumberValue() != null -> {
-                    if (element.isJsonPrimitive) {
-                        setting.getNumberValue()!!.value = element.asDouble
-                    }
-                }
-                setting.getModeValue() != null -> {
-                    if (element.isJsonPrimitive) {
-                        setting.getModeValue()!!.value = element.asString
-                    }
-                }
-                setting.getTextValue() != null -> {
-                    if (element.isJsonPrimitive) {
-                        setting.getTextValue()!!.value = element.asString
-                    }
-                }
-                setting.getColorValue() != null -> {
-                    val color = parseColor(element) ?: return
-                    setting.getColorValue()!!.value = color
-                }
-                setting.getListValue() != null -> {
-                    if (!element.isJsonArray) {
-                        return
-                    }
-                    val listSetting = setting.getListValue()!!
-                    val values = ArrayList<String>()
-                    for (entry in element.asJsonArray) {
-                        if (entry.isJsonPrimitive) {
-                            values.add(entry.asString)
-                        }
-                    }
-                    listSetting.value = values
-                }
-                setting.getItemValue() != null -> {
-                    if (!element.isJsonArray) {
-                        return
-                    }
-                    val itemSetting = setting.getItemValue()!!
-                    val stacks = ArrayList<ItemStack>()
-                    for (entry in element.asJsonArray) {
-                        if (!entry.isJsonPrimitive) {
-                            continue
-                        }
-                        val stack = ItemSetting.byId(entry.asString, itemSetting.type) ?: continue
-                        stacks.add(stack)
-                    }
-                    itemSetting.value = stacks
-                }
-            }
-        } catch (e: Exception) {
-            Oxygen.logger.warn("[ModuleConfig] 读取设置 ${setting.name} 失败: ${e.message}")
-        }
-    }
-
-    private fun parseColor(element: JsonElement): Int? {
-        if (!element.isJsonPrimitive) {
-            return null
-        }
-        val primitive: JsonPrimitive = element.asJsonPrimitive
-        if (!primitive.isString) {
-            return primitive.asLong.toInt()
-        }
-        var text = primitive.asString.trim()
-        if (text.startsWith("#")) {
-            text = text.substring(1)
-        }
-        if (text.startsWith("0x", ignoreCase = true)) {
-            text = text.substring(2)
-        }
-        return try {
-            when (text.length) {
-                6 -> 0xFF000000.toInt() or text.toLong(16).toInt()
-                8 -> text.toLong(16).toInt()
-                else -> null
-            }
-        } catch (_: NumberFormatException) {
-            null
-        }
-    }
-
-    override fun saveFile() {
+    override fun saveToFile(file: File): Boolean {
         val jsonObject = JsonObject()
         for (module in Oxygen.moduleManager.modules) {
-            if (!filter(module)) {
-                continue
-            }
+            if (!runCatching { filter(module) }.getOrDefault(false)) continue
             val jsonModule = JsonObject()
             jsonModule.addProperty("Toggled", module.toggle)
-            jsonModule.addProperty("Key", module.keyCode.toString())
+            jsonModule.addProperty("Key", module.keyCode)
             if (module.settings.isNotEmpty()) {
                 val jsonSetting = JsonObject()
                 for (value in module.settings) {
-                    when {
-                        value.getBooleanValue() != null -> {
-                            jsonSetting.addProperty(value.name, value.getBooleanValue()!!.value)
-                        }
-                        value.getNumberValue() != null -> {
-                            jsonSetting.addProperty(value.name, value.getNumberValue()!!.value)
-                        }
-                        value.getModeValue() != null -> {
-                            jsonSetting.addProperty(value.name, value.getModeValue()!!.value)
-                        }
-                        value.getTextValue() != null -> {
-                            jsonSetting.addProperty(value.name, value.getTextValue()!!.value)
-                        }
-                        value.getColorValue() != null -> {
-                            val color = value.getColorValue()!!.value
-                            jsonSetting.addProperty(value.name, String.format("#%08X", color))
-                        }
-                        value.getListValue() != null -> {
-                            val array = JsonArray()
-                            for (item in value.getListValue()!!.value) {
-                                array.add(JsonPrimitive(item))
-                            }
-                            jsonSetting.add(value.name, array)
-                        }
-                        value.getItemValue() != null -> {
-                            val array = JsonArray()
-                            for (stack in value.getItemValue()!!.value) {
-                                val id = ItemSetting.idOf(stack) ?: continue
-                                array.add(JsonPrimitive(id))
-                            }
-                            jsonSetting.add(value.name, array)
-                        }
-                    }
+                    runCatching { SettingJson.write(jsonSetting, value) }
                 }
                 val jsonArray = JsonArray()
                 jsonArray.add(jsonSetting)
@@ -211,6 +129,6 @@ open class ModuleConfig(
             }
             jsonObject.add(module.name, jsonModule)
         }
-        write(jsonObject)
+        return writeTo(file, jsonObject)
     }
 }

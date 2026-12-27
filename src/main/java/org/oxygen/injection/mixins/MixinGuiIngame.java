@@ -3,7 +3,7 @@ package org.oxygen.injection.mixins;
 import org.oxygen.event.events.Render2DEvent;
 import org.oxygen.event.events.RenderGuiEvent;
 import net.minecraft.client.renderer.GlStateManager;
-import org.oxygen.gui.hud.NativeStatusHud;
+import org.oxygen.gui.hud.elements.NativeStatusHud;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -34,7 +34,7 @@ public class MixinGuiIngame extends Gui {
 
     @Inject(method = "renderScoreboard", at = @At("HEAD"), cancellable = true)
     private void oxygen$customScoreboard(ScoreObjective objective, ScaledResolution sr, CallbackInfo ci) {
-        if (org.oxygen.module.modules.render.Scoreboard.shouldReplaceVanilla()) {
+        if (org.oxygen.gui.hud.elements.ScoreboardHudElement.shouldReplaceVanilla()) {
             ci.cancel();
         }
     }

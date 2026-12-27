@@ -5,8 +5,6 @@ import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.InvUtils
 import org.oxygen.utils.InventoryActionLock
 import org.oxygen.utils.other.ServerUtils
@@ -21,8 +19,8 @@ class AutoArmor : Module() {
 
     var lastDelay: Long = 0
     var timer: DelayTimer = DelayTimer()
-    private val delay by setting(NumberValue("Delay", 150.0, 100.0, 500.0, 50.0))
-    private val checkInv by setting(BooleanValue("OnlyInv", false))
+    private val delay by numberSetting("Delay", 150.0, 100.0, 500.0, 50.0)
+    private val checkInv by booleanSetting("OnlyInv", false)
 
     val isWearing: Boolean
         get() = !timer.isDelayComplete(200.0)

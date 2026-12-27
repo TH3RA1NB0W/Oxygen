@@ -196,6 +196,7 @@ clickgui.color.rgb=RGB · 100% opaque
 clickgui.blur_error=Failed to load Blur; consider disabling fast rendering.
 clickgui.list.empty=None
 clickgui.list.selected_count=%d selected
+oxygenui.clickgui.list_multi=MULTI-SELECT
 clickgui.module.Client.desc=Client settings and custom font
 
 # Commands
@@ -278,3 +279,27 @@ clickgui.clientsetting.about.foot=© 2026 OXYGEN · GNU GENERAL PUBLIC LICENSE V
 clickgui.clientsetting.about.open_failed=Failed to open file
 clickgui.module.BlockESP.desc=X-ray highlight for ores, beds and other blocks
 clickgui.module.Xray.desc=Block X-ray with semi-transparent and full transparent modes
+
+oxygenui.common.close=Close
+oxygenui.settings.done=Done
+oxygenui.settings.clear=Clear
+oxygenui.color.hue=Hue
+oxygenui.color.alpha=Alpha
+oxygenui.item.type_block=Blocks
+oxygenui.item.type_item=Items
+
+oxygenui.clickgui.categories=CATEGORIES
+oxygenui.clickgui.modules_label=%s MODULES
+oxygenui.clickgui.enabled=Enabled
+oxygenui.clickgui.mode_clickgui=ClickGui
+oxygenui.clickgui.mode_hud=HUD Editor
+oxygenui.hud.editor.title=HUD Editor
+oxygenui.hud.editor.hint=Drag to move · Right-click to toggle · Left panel configures · ESC to exit
+oxygenui.hud.editor.components=HUD Components
+oxygenui.hud.editor.panel_subtitle=COMPONENT CONFIG
+oxygenui.hud.editor.global=Global Settings
+oxygenui.hud.editor.submenu_settings=SETTINGS
+oxygenui.hud.editor.no_settings=This component has no settings
+oxygenui.clickgui.bind_title=Key Bind
+oxygenui.clickgui.bound=%s bound to %s
+oxygenui.clickgui.unbound=%s unbound

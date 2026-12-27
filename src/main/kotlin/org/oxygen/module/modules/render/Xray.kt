@@ -5,11 +5,8 @@ import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ItemSetting
-import org.oxygen.module.setting.ItemType
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
+import org.oxygen.module.setting.settings.ItemSetting
+import org.oxygen.module.setting.settings.ItemType
 import org.oxygen.module.setting.Setting
 import net.minecraft.block.Block
 import net.minecraft.block.material.Material
@@ -19,12 +16,9 @@ import net.minecraft.item.ItemBlock
 @ModuleInfo(name = "Xray", category = Category.Render)
 class Xray : Module() {
 
-    private val mode by setting(
-        ModeValue("Mode", "Semi", arrayOf("Semi", "Full"), onChanged = { markDirty() })
-    )
+    private val mode by modeSetting("Mode", "Semi", arrayOf("Semi", "Full"), onChanged = { markDirty() })
 
-    private val blocksSetting = setting(
-        ItemSetting(
+    private val blocksSetting = itemSetting(
             "Blocks",
             ItemType.BLOCK,
             listOfNotNull(
@@ -42,23 +36,16 @@ class Xray : Module() {
                 markDirty()
             }
         )
-    )
 
-    private val opacity by setting(
-        NumberValue(
+    private val opacity by numberSetting(
             "Opacity", 0.35, 0.05, 0.95, 0.05,
             Setting.Visibility { mode.equals("Semi", true) },
             onChanged = { markDirty() }
         )
-    )
 
-    private val showWater by setting(
-        BooleanValue("Water", false, onChanged = { markDirty() })
-    )
+    private val showWater by booleanSetting("Water", false, onChanged = { markDirty() })
 
-    private val showLava by setting(
-        BooleanValue("Lava", false, onChanged = { markDirty() })
-    )
+    private val showLava by booleanSetting("Lava", false, onChanged = { markDirty() })
 
     @Volatile
     private var targetBlocks: Set<Block> = emptySet()

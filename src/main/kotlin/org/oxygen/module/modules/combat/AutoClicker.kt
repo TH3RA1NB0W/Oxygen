@@ -8,8 +8,6 @@ import org.oxygen.event.events.ClickMouseEvent
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.timer.TimeHelper
 import net.minecraft.item.ItemSword
 import java.util.*
@@ -25,10 +23,10 @@ class AutoClicker : Module() {
 
     var timer: Int = 0
 
-    var maxCps by setting(NumberValue("MaxCPS", 12.0, 1.0, 20.0, 1.0))
-    var minCps by setting(NumberValue("MinCPS", 8.0, 1.0, 20.0, 1.0))
-    var blockHit by setting(BooleanValue("BlockHit", false))
-    var jitter by setting(BooleanValue("Jitter", false))
+    var maxCps by numberSetting("MaxCPS", 12.0, 1.0, 20.0, 1.0)
+    var minCps by numberSetting("MinCPS", 8.0, 1.0, 20.0, 1.0)
+    var blockHit by booleanSetting("BlockHit", false)
+    var jitter by booleanSetting("Jitter", false)
 
     override fun onEnable() {
         isDone = true

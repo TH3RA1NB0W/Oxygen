@@ -2,13 +2,13 @@ package org.oxygen.module.modules.combat
 
 import org.oxygen.Oxygen
 import org.oxygen.annotations.EventTarget
+import org.oxygen.event.EventPriority
 import org.oxygen.event.events.PacketEvent
+import org.oxygen.injection.mixins.IC03PacketPlayer
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.module.modules.movement.Speed
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import net.minecraft.entity.Entity
 import net.minecraft.item.EnumAction
 import net.minecraft.network.play.client.C02PacketUseEntity
@@ -19,10 +19,18 @@ import java.util.concurrent.ThreadLocalRandom
 @ModuleInfo(name = "Criticals", category = Category.Combat)
 class Criticals : Module() {
 
-    private val mode by setting(ModeValue("Mode", "Packet", arrayOf("Packet", "Packet2", "Packet3", "NcpPacket", "Jump")))
-    private val hurtTime by setting(NumberValue("HurtTime", 15.0, 10.0, 20.0, 1.0))
+    private val mode by modeSetting("Mode", "Packet", arrayOf("Packet", "Packet2", "Packet3", "NcpPacket", "Jump", "Rewound"))
+    private val hurtTime by numberSetting("HurtTime", 15.0, 10.0, 20.0, 1.0)
 
     private var lY = -1.0
+
+    /** Consecutive grounded ticks without upward motion, used by the Rewound mode. */
+    private var rewoundTicks = 0
+
+    override fun onEnable() {
+        rewoundTicks = 0
+        super.onEnable()
+    }
 
     private fun doCrits(offsets: DoubleArray) {
         for (i in offsets.indices)
@@ -38,6 +46,35 @@ class Criticals : Module() {
         get() = mc.thePlayer.isUsingItem && mc.thePlayer.itemInUse.item
             .getItemUseAction(mc.thePlayer.itemInUse) == EnumAction.EAT
 
+    /**
+     * Rewound: instead of injecting extra position packets on attack, it nudges every outgoing
+     * move packet upwards once the player has been standing still for two ticks and marks it as
+     * airborne, so the server registers the following hits as criticals.
+     */
+    @EventTarget(priority = EventPriority.HIGH)
+    fun onMovePacket(event: PacketEvent) {
+        if (mode != "Rewound") return
+        if (event.packetType != PacketEvent.PacketType.Send) return
+        val packet = event.packet as? C03PacketPlayer ?: return
+
+        val player = mc.thePlayer
+        rewoundTicks = if (player.onGround && player.posY <= player.prevPosY) rewoundTicks + 1 else 0
+
+        when (rewoundTicks) {
+            0, 1 -> return
+            2 -> if (packet.isMoving) setY(packet, packet.positionY + 0.003)
+            else -> if (packet.isMoving) {
+                setY(packet, packet.positionY + (0.001 - 1e-10 * rewoundTicks).coerceAtLeast(0.0))
+            }
+        }
+
+        packet.onGround = false
+    }
+
+    private fun setY(packet: C03PacketPlayer, y: Double) {
+        (packet as? IC03PacketPlayer)?.`oxygen$setY`(y)
+    }
+
     @EventTarget
     fun onEvent(event: PacketEvent) {
         displayName = mode
@@ -46,6 +83,7 @@ class Criticals : Module() {
             lY = packet.positionY
         }
         if (packet !is C02PacketUseEntity) return
+        if (mode == "Rewound") return
         if (isEating || Oxygen.moduleManager.getModule(Speed::class.java)!!.toggle) return
         if (packet.action == C02PacketUseEntity.Action.ATTACK && mc.thePlayer.isCollidedVertically &&
             hurtTimeCheck(packet.getEntityFromWorld(mc.theWorld))) {

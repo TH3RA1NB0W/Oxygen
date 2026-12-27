@@ -196,6 +196,7 @@ clickgui.color.rgb=RGB · 100% 不透明
 clickgui.blur_error=加载Blur出现异常，建议关闭快速渲染。
 clickgui.list.empty=未选择
 clickgui.list.selected_count=已选 %d 项
+oxygenui.clickgui.list_multi=多选列表
 clickgui.module.Client.desc=客户端设置与自定义字体
 
 # Commands
@@ -278,3 +279,27 @@ clickgui.clientsetting.about.foot=© 2026 OXYGEN · GNU GENERAL PUBLIC LICENSE V
 clickgui.clientsetting.about.open_failed=无法打开文件
 clickgui.module.BlockESP.desc=矿物与床等方块的透视高亮
 clickgui.module.Xray.desc=方块透视，支持半透明与全透模式
+
+oxygenui.common.close=关闭
+oxygenui.settings.done=完成
+oxygenui.settings.clear=清空
+oxygenui.color.hue=色相
+oxygenui.color.alpha=不透明度
+oxygenui.item.type_block=方块
+oxygenui.item.type_item=物品
+
+oxygenui.clickgui.categories=分类
+oxygenui.clickgui.modules_label=%s 模块
+oxygenui.clickgui.enabled=启用
+oxygenui.clickgui.mode_clickgui=ClickGui
+oxygenui.clickgui.mode_hud=HUD Editor
+oxygenui.hud.editor.title=HUD Editor
+oxygenui.hud.editor.hint=左键拖动 · 右键显隐 · 左侧面板调整配置 · ESC 退出
+oxygenui.hud.editor.components=HUD 组件
+oxygenui.hud.editor.panel_subtitle=组件配置
+oxygenui.hud.editor.global=全局设置
+oxygenui.hud.editor.submenu_settings=设置
+oxygenui.hud.editor.no_settings=该组件没有可调设置
+oxygenui.clickgui.bind_title=按键绑定
+oxygenui.clickgui.bound=%s 已绑定到按键 %s
+oxygenui.clickgui.unbound=%s 已解除绑定

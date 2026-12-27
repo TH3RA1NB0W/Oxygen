@@ -10,7 +10,7 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.file.files.ClientConfig
 import org.oxygen.file.files.ModuleConfig
 import org.oxygen.module.modules.client.Notification
-import org.oxygen.module.setting.ModeValue
+import org.oxygen.module.setting.settings.ModeSetting
 import org.oxygen.module.setting.Setting
 import org.oxygen.module.setting.SettingHost
 import net.minecraft.client.Minecraft
@@ -52,7 +52,7 @@ open class Module : SettingHost, MinecraftContext {
 
         val names = subModeList.map { it.name }
         val defaultMode = names.firstOrNull { it.equals(defaultModeName, ignoreCase = true) } ?: names.first()
-        val modeValue = ModeValue(modeName, defaultMode, names.toTypedArray())
+        val modeValue = ModeSetting(modeName, defaultMode, names.toTypedArray())
 
         this.subMode = true
         this.subModes = subModeList
@@ -79,7 +79,7 @@ open class Module : SettingHost, MinecraftContext {
     val noSetToggle: Boolean
 
     private var subMode = false
-    private var subModeValue: ModeValue? = null
+    private var subModeValue: ModeSetting? = null
     var subModes: Array<SubMode>? = null
         private set
 
@@ -98,10 +98,6 @@ open class Module : SettingHost, MinecraftContext {
         return setting
     }
 
-    override fun <T : Setting<*>> setting(value: T): T {
-        return addSetting(value)
-    }
-
     open fun onEnable() {}
     open fun onDisable() {}
 
@@ -114,12 +110,9 @@ open class Module : SettingHost, MinecraftContext {
         field = value
         val applying = applyingConfig
         if (value) {
-            if (!applying) {
-                if (category == Category.ClientSetting) Oxygen.filemanager.save<ClientConfig>() else Oxygen.filemanager.save<ModuleConfig>()
-                if (inGame) {
-                    Notification.info(name, "Enabled")
-                    mc.thePlayer.playSound("random.click", 1.0F, 1.0F)
-                }
+            if (!applying && inGame) {
+                Notification.info(name, "Enabled")
+                mc.thePlayer.playSound("random.click", 1.0F, 1.0F)
             }
             onEnable()
             EventManager.register(this)
@@ -132,6 +125,22 @@ open class Module : SettingHost, MinecraftContext {
             if (subMode) toggleSubMode(value)
             EventManager.unregister(this)
             onDisable()
+        }
+        if (!applying) {
+            runCatching {
+                if (category == Category.ClientSetting) Oxygen.filemanager.save<ClientConfig>()
+                else Oxygen.filemanager.save<ModuleConfig>()
+            }.onFailure {
+                Oxygen.logger.warn("[Module] 自动保存 $name 状态失败: ${it.message}")
+            }
+        }
+    }
+
+    /** Invoked after config settings & toggle are applied; reconciles active submode immediately. */
+    internal fun onConfigApplied() {
+        if (subMode && toggle) {
+            runCatching { syncSubMode() }
+                .onFailure { Oxygen.logger.warn("[Module] 同步子模式 $name 失败: ${it.message}") }
         }
     }
 

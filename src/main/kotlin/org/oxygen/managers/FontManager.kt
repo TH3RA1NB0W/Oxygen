@@ -1,7 +1,8 @@
 package org.oxygen.managers
 
 import org.oxygen.Oxygen
-import org.oxygen.gui.font.OFontRenderer
+import org.oxygen.graphics.text.OFontRenderer
+import org.oxygen.graphics.text.slug.SlugRenderer
 import org.oxygen.module.modules.client.Client
 import org.oxygen.utils.Assets
 import java.awt.Font
@@ -35,9 +36,11 @@ class FontManager {
     }
 
     fun reload() {
+        Oxygen.logger.info("[OxygenFont] reload stats: " + SlugRenderer.statsLine())
         renderers.clear()
         fonts.clear()
         revision++
+        SlugRenderer.requestReset()
     }
 
     fun scanCustomFonts(): List<String> {

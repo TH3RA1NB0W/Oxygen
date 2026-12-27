@@ -1,7 +1,7 @@
 package org.oxygen.gui.buttons;
 
 import org.oxygen.Oxygen;
-import org.oxygen.gui.font.OFontRenderer;
+import org.oxygen.graphics.text.OFontRenderer;
 import org.oxygen.utils.render.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.audio.PositionedSoundRecord;
@@ -15,15 +15,15 @@ import org.lwjgl.opengl.GL11;
 import java.awt.*;
 
 public class UIFlatButton extends GuiButton {
-   private TimeHelper time = new TimeHelper();
+   private final TimeHelper time = new TimeHelper();
    public String displayString;
    public int id;
    public boolean enabled;
    public boolean visible;
    protected boolean hovered;
-   private int color;
+   private final int color;
    private float opacity;
-   private OFontRenderer font;
+   private final OFontRenderer font;
 
    public UIFlatButton(int buttonId, int x, int y, int widthIn, int heightIn, String buttonText, int color) {
       super(buttonId, x, y, 10, 12, buttonText);
@@ -36,7 +36,7 @@ public class UIFlatButton extends GuiButton {
       this.yPosition = y;
       this.displayString = buttonText;
       this.color = color;
-      this.font = Oxygen.INSTANCE.fontmanager.font(16);
+      this.font = Oxygen.fontmanager.font(16);
    }
 
    public UIFlatButton(int buttonId, int x, int y, int widthIn, int heightIn, String buttonText, int color, OFontRenderer font) {

@@ -9,15 +9,13 @@ import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.AttackEvent
 import org.oxygen.module.modules.world.Scaffold
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.NumberValue
 
 @ModuleInfo(name = "Sprint", category = Category.Movement)
 class Sprint : Module() {
 
-    val attackPass by setting(BooleanValue("AttackPass", true))
-    val scaffoldPass by setting(BooleanValue("ScaffoldPass", true))
-    val attackcooldown by setting(NumberValue("AttackCooldown", 2.0, 1.0, 20.0, 1.0))
+    val attackPass by booleanSetting("AttackPass", true)
+    val scaffoldPass by booleanSetting("ScaffoldPass", true)
+    val attackcooldown by numberSetting("AttackCooldown", 2.0, 1.0, 20.0, 1.0)
 
     var hasAttack: Boolean = false;
     var attackTimer: Int = 0

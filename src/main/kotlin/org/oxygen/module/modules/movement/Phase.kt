@@ -24,8 +24,6 @@ import org.oxygen.injection.interfaces.INetworkManager
 import org.oxygen.injection.mixins.IC03PacketPlayer
 import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.MinecraftWrapper
 import org.oxygen.utils.rotation.RotationManager
 import kotlin.math.cos
@@ -57,17 +55,13 @@ class Phase : Module() {
         instance = this
     }
 
-    private val mode by setting(
-        ModeValue(
+    private val mode by modeSetting(
             "Mode",
             "NoClip",
             arrayOf("NoClip", "Vanilla", "Clip", "Skip", "Spartan", "AAC3.5.0")
         )
-    )
 
-    private val clipDistance by setting(
-        NumberValue("ClipDistance", 10.0, 1.0, 32.0, 1.0, { mode == "Clip" })
-    )
+    private val clipDistance by numberSetting("ClipDistance", 10.0, 1.0, 32.0, 1.0, { mode == "Clip" })
 
     private var tickTimer = 2
     private var phasing = false

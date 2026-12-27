@@ -6,14 +6,13 @@ import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.module.modules.combat.KillAura
-import org.oxygen.module.setting.BooleanValue
 import org.oxygen.utils.PlayerUtils
 import net.minecraft.network.play.client.C08PacketPlayerBlockPlacement
 
 @ModuleInfo(name = "NoSlow", category = Category.Movement)
 class NoSlow: Module() {
 
-    val packet by setting(BooleanValue("Packet", false))
+    val packet by booleanSetting("Packet", false)
 
     @EventTarget
     fun onEvent(event: MotionEvent) {

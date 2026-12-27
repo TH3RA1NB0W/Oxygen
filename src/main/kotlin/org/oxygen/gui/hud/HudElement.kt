@@ -2,18 +2,32 @@ package org.oxygen.gui.hud
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.ScaledResolution
+import org.oxygen.event.events.ClickMouseEvent
+import org.oxygen.module.setting.Setting
+import org.oxygen.module.setting.SettingHost
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.max
 
 abstract class HudElement(
     val id: String,
     val displayName: String,
     x: Float = 0f,
-    y: Float = 0f
-) {
+    y: Float = 0f,
+    val defaultVisible: Boolean = true
+) : SettingHost {
     enum class AnchorH { Left, Center, Right }
     enum class AnchorV { Top, Center, Bottom }
 
+    private val settingList = CopyOnWriteArrayList<Setting<*>>()
+
+    override fun settings(): MutableList<Setting<*>> = settingList
+
     val mc: Minecraft by lazy { Minecraft.getMinecraft() }
+
+    /** Components with fixed/own positioning (e.g. target HUD following the crosshair) opt out of drag editing. */
+    open val layoutEditable: Boolean get() = true
+
+    open fun onClickMouse(event: ClickMouseEvent) {}
 
     var x = 0f
         private set
@@ -30,7 +44,7 @@ abstract class HudElement(
     var anchorY = 0f
         private set
 
-    var visible = true
+    var visible: Boolean = defaultVisible
 
     var width = 0f
         protected set
@@ -61,6 +75,17 @@ abstract class HudElement(
         this.anchorX = anchorX
         this.anchorY = anchorY
         placed = true
+    }
+
+    /** Resets layout back to unplaced state so the element's default position/anchors apply on next render. */
+    fun resetLayoutToDefault() {
+        horizontalAnchor = AnchorH.Left
+        verticalAnchor = AnchorV.Top
+        anchorX = 0f
+        anchorY = 0f
+        x = 0f
+        y = 0f
+        placed = false
     }
 
     fun updatePosition(sr: ScaledResolution) =
@@ -151,4 +176,34 @@ abstract class HudElement(
         width = w
         height = h
     }
+
+    /** Updates overlay/hit bounds for elements whose position is computed by their renderer (not user-dragged). */
+    internal fun setDynamicBounds(x: Float, y: Float, w: Float, h: Float) {
+        this.x = x
+        this.y = y
+        width = w
+        height = h
+    }
+
+    /** Resets layout, visibility and component settings to their declared defaults. */
+    internal fun resetConfigToDefaults() {
+        resetLayoutToDefault()
+        visible = defaultVisible
+        settings().forEach { runCatching { it.reset() } }
+    }
+
 }
+
+/** Immutable layout/visibility record for [HudElement.snapshotLayout] / [HudElement.restoreLayout]. */
+data class HudElementSnapshot(
+    val visible: Boolean,
+    val placed: Boolean,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val horizontalAnchor: HudElement.AnchorH,
+    val verticalAnchor: HudElement.AnchorV,
+    val anchorX: Float,
+    val anchorY: Float
+)

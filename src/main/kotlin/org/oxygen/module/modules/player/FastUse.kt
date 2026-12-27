@@ -5,8 +5,6 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.timer.MSTimer
 import net.minecraft.item.ItemBucketMilk
 import net.minecraft.item.ItemFood
@@ -16,10 +14,10 @@ import net.minecraft.network.play.client.C03PacketPlayer
 @ModuleInfo(name = "FastUse", category = Category.Player)
 class FastUse : Module() {
 
-    private val modeValue by setting(ModeValue("Mode", "DelayedInstant", arrayOf("NCP","Instant", "Timer", "CustomDelay", "DelayedInstant", "MinemoraTest", "AAC", "NewAAC","Medusa","Matrix")))
-    private val timerValue by setting(NumberValue("Timer", 1.22, 0.1, 2.0, 0.1))
-    private val durationValue by setting(NumberValue("InstantDelay", 14.0, 0.0, 35.0, 1.0))
-    private val delayValue by setting(NumberValue("CustomDelay", 0.0, 0.0, 300.0, 1.0))
+    private val modeValue by modeSetting("Mode", "DelayedInstant", arrayOf("NCP","Instant", "Timer", "CustomDelay", "DelayedInstant", "MinemoraTest", "AAC", "NewAAC","Medusa","Matrix"))
+    private val timerValue by numberSetting("Timer", 1.22, 0.1, 2.0, 0.1)
+    private val durationValue by numberSetting("InstantDelay", 14.0, 0.0, 35.0, 1.0)
+    private val delayValue by numberSetting("CustomDelay", 0.0, 0.0, 300.0, 1.0)
 
     private val msTimer = MSTimer()
     private var usedTimer = false

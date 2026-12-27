@@ -1,6 +1,6 @@
 package org.oxygen.utils.keystrokes
 
-import org.oxygen.module.modules.render.KeyStrokes
+import org.oxygen.gui.hud.elements.KeyStrokesHudElement
 import net.minecraft.client.gui.Gui
 
 abstract class KeyStrokeButton(
@@ -53,7 +53,7 @@ abstract class KeyStrokeButton(
     protected fun drawBox(x: Int, y: Int, rainbow: Int) {
         val left = x + xOffset
         val top = y + yOffset
-        if (KeyStrokes.backgroundRainbow) {
+        if (KeyStrokesHudElement.backgroundRainbow) {
             Gui.drawRect(left, top, left + width, top + height, rainbow)
         }
         val level = background
@@ -64,10 +64,10 @@ abstract class KeyStrokeButton(
     }
 
     protected fun drawOutline(x: Int, y: Int, rainbow: Int) {
-        if (!KeyStrokes.rect) {
+        if (!KeyStrokesHudElement.rect) {
             return
         }
-        val color = if (KeyStrokes.rectRainbow) rainbow else OPAQUE_WHITE
+        val color = if (KeyStrokesHudElement.rectRainbow) rainbow else OPAQUE_WHITE
         val left = x + xOffset
         val top = y + yOffset
         Gui.drawRect(left, top, left + width, top + 1, color)

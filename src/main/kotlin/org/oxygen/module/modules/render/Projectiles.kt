@@ -3,15 +3,11 @@ package org.oxygen.module.modules.render
 import org.oxygen.annotations.EventTarget
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.Render3DEvent
-import org.oxygen.module.Category
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import org.oxygen.injection.accessors.IEntityThrowable
+import org.oxygen.module.Category
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ColorSetting
-import org.oxygen.module.setting.NumberValue
-import org.oxygen.utils.render.RenderUtil
 import net.minecraft.client.entity.EntityPlayerSP
-import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.entity.Entity
 import net.minecraft.entity.EntityLivingBase
 import net.minecraft.entity.item.EntityExpBottle
@@ -32,9 +28,9 @@ import kotlin.math.sqrt
 class Projectiles : Module() {
     private var blockCollision: MovingObjectPosition? = null
 
-    private val trackOthers by setting(BooleanValue("TrackOthers", true))
-    private val trajectoryColor by setting(ColorSetting("OtherColor", 0xCCFF5C5C.toInt(), true))
-    private val predictTicks by setting(NumberValue("PredictTicks", 120.0, 20.0, 300.0, 10.0))
+    private val trackOthers by booleanSetting("TrackOthers", true)
+    private val trajectoryColor by colorSetting("OtherColor", 0xCCFF5C5C.toInt(), true)
+    private val predictTicks by numberSetting("PredictTicks", 120.0, 20.0, 300.0, 10.0)
 
     @EventTarget
     fun onRender(event: Render3DEvent) {
@@ -65,15 +61,8 @@ class Projectiles : Module() {
         }
         if (projectiles.isEmpty()) return
 
-        GL11.glPushMatrix()
-        GL11.glDisable(3553)
-        GL11.glEnable(3042)
-        GL11.glBlendFunc(770, 771)
-        GL11.glDisable(2929)
-        GL11.glDepthMask(false)
-        GL11.glEnable(2848)
-        GL11.glLineWidth(2.0f)
-        RenderUtil.color(trajectoryColor)
+        val lines = WorldRenderer3D.mesh(GL11.GL_LINES, depthTest = false, lineWidth = 2.0f)
+        val color = trajectoryColor
 
         for (projectile in projectiles) {
             val thrower = projectile.getThrower()
@@ -97,8 +86,9 @@ class Projectiles : Module() {
             var motionZ = projectile.motionZ
             if (motionX * motionX + motionY * motionY + motionZ * motionZ < 1.0E-4) continue
 
-            GL11.glBegin(3)
-            GL11.glVertex3d(posX - viewerX, posY - viewerY, posZ - viewerZ)
+            var prevX = posX - viewerX
+            var prevY = posY - viewerY
+            var prevZ = posZ - viewerZ
             var steps = 0
             while (steps < maxTicks) {
                 steps++
@@ -125,192 +115,146 @@ class Projectiles : Module() {
                     }
                 }
                 if (hitVec != null) {
-                    GL11.glVertex3d(hitVec.xCoord - viewerX, hitVec.yCoord - viewerY, hitVec.zCoord - viewerZ)
+                    lines.lineSegment(
+                        prevX.toFloat(), prevY.toFloat(), prevZ.toFloat(),
+                        (hitVec.xCoord - viewerX).toFloat(),
+                        (hitVec.yCoord - viewerY).toFloat(),
+                        (hitVec.zCoord - viewerZ).toFloat(),
+                        color
+                    )
                     break
                 }
+                val curX = nextX - viewerX
+                val curY = nextY - viewerY
+                val curZ = nextZ - viewerZ
+                lines.lineSegment(
+                    prevX.toFloat(), prevY.toFloat(), prevZ.toFloat(),
+                    curX.toFloat(), curY.toFloat(), curZ.toFloat(),
+                    color
+                )
+                prevX = curX
+                prevY = curY
+                prevZ = curZ
                 posX = nextX
                 posY = nextY
                 posZ = nextZ
-                GL11.glVertex3d(posX - viewerX, posY - viewerY, posZ - viewerZ)
                 motionX *= 0.99
                 motionY *= 0.99
                 motionZ *= 0.99
                 motionY -= gravity
                 if (posY < -64.0) break
             }
-            GL11.glEnd()
         }
-
-        GL11.glDisable(2848)
-        GL11.glDepthMask(true)
-        GL11.glEnable(2929)
-        GL11.glEnable(3553)
-        GL11.glDisable(3042)
-        GL11.glColor4f(1f, 1f, 1f, 1f)
-        GL11.glPopMatrix()
     }
 
     private fun drawSelfTrajectory() {
-        if (this.mc.thePlayer.inventory.getCurrentItem() != null) {
-            val player = this.mc.thePlayer
-            val stack = player.inventory.getCurrentItem()
-            val item = Item.getIdFromItem(this.mc.thePlayer.heldItem.item)
-            if (item == 261 || item == 368 || item == 332 || item == 344) {
-                var posX = (player.lastTickPosX
-                        + (player.posX - player.lastTickPosX) * this.mc.timer.renderPartialTicks.toDouble()
-                        - cos(Math.toRadians(player.rotationYaw.toDouble())) * 0.1599999964237213)
-                var posY = (player.lastTickPosY
-                        + (player.posY - player.lastTickPosY) * this.mc.timer.renderPartialTicks.toDouble() + player.getEyeHeight()
-                    .toDouble()) - 0.1
-                var posZ = (player.lastTickPosZ
-                        + (player.posZ - player.lastTickPosZ) * this.mc.timer.renderPartialTicks.toDouble()
-                        - sin(Math.toRadians(player.rotationYaw.toDouble())) * 0.1599999964237213)
-                val itemBow = (if (stack.item is ItemBow) 1.0f else 0.4f).toDouble()
-                val yaw = Math.toRadians(player.rotationYaw.toDouble())
-                val pitch = Math.toRadians(player.rotationPitch.toDouble())
-                var trajectoryX = -sin(yaw) * cos(pitch) * itemBow
-                var trajectoryY = -sin(pitch) * itemBow
-                var trajectoryZ = cos(yaw) * cos(pitch) * itemBow
-                val trajectory = sqrt(trajectoryX * trajectoryX + trajectoryY * trajectoryY + trajectoryZ * trajectoryZ)
-                trajectoryX /= trajectory
-                trajectoryY /= trajectory
-                trajectoryZ /= trajectory
-                if (stack.item is ItemBow) {
-                    var bowPower = (72000 - player.getItemInUseCount()).toFloat() / 20.0f
-                    bowPower = (bowPower * bowPower + bowPower * 2.0f) / 3.0f
-                    if (bowPower > 1.0f) {
-                        bowPower = 1.0f
-                    }
+        val player = this.mc.thePlayer
+        val stack = player.inventory.getCurrentItem() ?: return
+        val item = Item.getIdFromItem(stack.item)
+        if (item != 261 && item != 368 && item != 332 && item != 344) return
 
-                    bowPower *= 3.0f
-                    trajectoryX *= bowPower.toDouble()
-                    trajectoryY *= bowPower.toDouble()
-                    trajectoryZ *= bowPower.toDouble()
-                } else {
-                    trajectoryX *= 1.5
-                    trajectoryY *= 1.5
-                    trajectoryZ *= 1.5
-                }
+        val partial = this.mc.timer.renderPartialTicks.toDouble()
+        var posX = (player.lastTickPosX
+                + (player.posX - player.lastTickPosX) * partial
+                - cos(Math.toRadians(player.rotationYaw.toDouble())) * 0.1599999964237213)
+        var posY = (player.lastTickPosY
+                + (player.posY - player.lastTickPosY) * partial + player.getEyeHeight().toDouble()) - 0.1
+        var posZ = (player.lastTickPosZ
+                + (player.posZ - player.lastTickPosZ) * partial
+                - sin(Math.toRadians(player.rotationYaw.toDouble())) * 0.1599999964237213)
+        val itemBow = (if (stack.item is ItemBow) 1.0f else 0.4f).toDouble()
+        val yaw = Math.toRadians(player.rotationYaw.toDouble())
+        val pitch = Math.toRadians(player.rotationPitch.toDouble())
+        var trajectoryX = -sin(yaw) * cos(pitch) * itemBow
+        var trajectoryY = -sin(pitch) * itemBow
+        var trajectoryZ = cos(yaw) * cos(pitch) * itemBow
+        val trajectory = sqrt(trajectoryX * trajectoryX + trajectoryY * trajectoryY + trajectoryZ * trajectoryZ)
+        trajectoryX /= trajectory
+        trajectoryY /= trajectory
+        trajectoryZ /= trajectory
+        if (stack.item is ItemBow) {
+            var bowPower = (72000 - player.getItemInUseCount()).toFloat() / 20.0f
+            bowPower = (bowPower * bowPower + bowPower * 2.0f) / 3.0f
+            if (bowPower > 1.0f) {
+                bowPower = 1.0f
+            }
+            bowPower *= 3.0f
+            trajectoryX *= bowPower.toDouble()
+            trajectoryY *= bowPower.toDouble()
+            trajectoryZ *= bowPower.toDouble()
+        } else {
+            trajectoryX *= 1.5
+            trajectoryY *= 1.5
+            trajectoryZ *= 1.5
+        }
 
-                GL11.glPushMatrix()
-                GL11.glDisable(3553)
-                GL11.glEnable(3042)
-                GL11.glBlendFunc(770, 771)
-                GL11.glDisable(2929)
-                GL11.glDepthMask(false)
-                GL11.glEnable(2848)
-                GL11.glLineWidth(2.0f)
-                val gravity = if (stack.item is ItemBow) 0.05 else 0.03
-                GL11.glColor4f(0.0f, 1.0f, 0.2f, 0.5f)
-                GL11.glBegin(3)
+        val lines = WorldRenderer3D.mesh(GL11.GL_LINES, depthTest = false, lineWidth = 2.0f)
+        val green = 0x8000FF33.toInt()
+        val red = 0x80FF0033.toInt()
+        val rm = this.mc.renderManager
+        val renderPosX = rm.renderPosX
+        val renderPosY = rm.renderPosY
+        val renderPosZ = rm.renderPosZ
+        val gravity = if (stack.item is ItemBow) 0.05 else 0.03
+        var hitEntity = false
 
-                this.blockCollision = null
-                for (i in 0..1999) {
-                    val var10000 = posX - this.mc.renderManager.renderPosX
-                    val var10001 = posY - this.mc.renderManager.renderPosY
-                    GL11.glVertex3d(var10000, var10001, posZ - this.mc.renderManager.renderPosZ)
-                    posX += trajectoryX * 0.1
-                    posY += trajectoryY * 0.1
-                    posZ += trajectoryZ * 0.1
-                    trajectoryX *= 0.999
-                    trajectoryY *= 0.999
-                    trajectoryZ *= 0.999
-                    trajectoryY -= gravity * 0.1
-                    val vec = Vec3(player.posX, player.posY + player.getEyeHeight().toDouble(), player.posZ)
-                    this.blockCollision = this.mc.theWorld.rayTraceBlocks(vec, Vec3(posX, posY, posZ))
+        var prevX = posX - renderPosX
+        var prevY = posY - renderPosY
+        var prevZ = posZ - renderPosZ
+        this.blockCollision = null
+        for (i in 0..1999) {
+            val curX = posX - renderPosX
+            val curY = posY - renderPosY
+            val curZ = posZ - renderPosZ
+            if (i > 0) {
+                lines.lineSegment(
+                    prevX.toFloat(), prevY.toFloat(), prevZ.toFloat(),
+                    curX.toFloat(), curY.toFloat(), curZ.toFloat(),
+                    green
+                )
+            }
+            prevX = curX
+            prevY = curY
+            prevZ = curZ
+            posX += trajectoryX * 0.1
+            posY += trajectoryY * 0.1
+            posZ += trajectoryZ * 0.1
+            trajectoryX *= 0.999
+            trajectoryY *= 0.999
+            trajectoryZ *= 0.999
+            trajectoryY -= gravity * 0.1
+            val vec = Vec3(player.posX, player.posY + player.getEyeHeight().toDouble(), player.posZ)
+            this.blockCollision = this.mc.theWorld.rayTraceBlocks(vec, Vec3(posX, posY, posZ))
 
-                    for (o in this.mc.theWorld.getLoadedEntityList()) {
-                        if (o is EntityLivingBase && o !is EntityPlayerSP) {
-                            val entityBoundingBox = o.entityBoundingBox.expand(
-                                0.3, 0.3,
-                                0.3
-                            )
-                            val entityCollision = entityBoundingBox.calculateIntercept(
-                                vec,
-                                Vec3(posX, posY, posZ)
-                            )
-                            if (entityCollision != null) {
-                                this.blockCollision = entityCollision
-                            }
-
-                            if (entityCollision != null) {
-                                GL11.glColor4f(1.0f, 0.0f, 0.2f, 0.5f)
-                            }
-
-                            if (entityCollision != null) {
-                                this.blockCollision = entityCollision
-                            }
-                        }
-                    }
-
-                    if (this.blockCollision != null) {
-                        break
+            for (o in this.mc.theWorld.getLoadedEntityList()) {
+                if (o is EntityLivingBase && o !is EntityPlayerSP) {
+                    val entityBoundingBox = o.entityBoundingBox.expand(0.3, 0.3, 0.3)
+                    val entityCollision = entityBoundingBox.calculateIntercept(vec, Vec3(posX, posY, posZ))
+                    if (entityCollision != null) {
+                        hitEntity = true
+                        this.blockCollision = entityCollision
                     }
                 }
+            }
+            if (this.blockCollision != null) break
+        }
 
-                GL11.glEnd()
-                val renderX = posX - this.mc.renderManager.renderPosX
-                val renderY = posY - this.mc.renderManager.renderPosY
-                val renderZ = posZ - this.mc.renderManager.renderPosZ
-                GL11.glPushMatrix()
-                GL11.glTranslated(renderX - 0.5, renderY - 0.5, renderZ - 0.5)
-                val sideHit = this.blockCollision?.sideHit
-                if (sideHit != null) {
-                    val aim: AxisAlignedBB
-                    when (sideHit.index) {
-                        2, 3 -> {
-                            GlStateManager.rotate(90.0f, 1.0f, 0.0f, 0.0f)
-                            aim = AxisAlignedBB(0.0, 0.5, -1.0, 1.0, 0.45, 0.0)
-                        }
-
-                        4, 5 -> {
-                            GlStateManager.rotate(90.0f, 0.0f, 0.0f, 1.0f)
-                            aim = AxisAlignedBB(0.0, -0.5, 0.0, 1.0, -0.45, 1.0)
-                        }
-
-                        else -> aim = AxisAlignedBB(0.0, 0.5, 0.0, 1.0, 0.45, 1.0)
-                    }
-
-                    drawBox(aim)
-                    RenderUtil.drawOutlinedBoundingBox(aim)
+        if (this.blockCollision != null) {
+            val sideHit = this.blockCollision?.sideHit
+            if (sideHit != null) {
+                // The legacy immediate path translated to (renderX-0.5, renderY-0.5, renderZ-0.5) and rotated
+                // the thin plate by 90 degrees around X (faces 2/3) or Z (faces 4/5); bake that into an AABB.
+                val tx = posX - renderPosX - 0.5
+                val ty = posY - renderPosY - 0.5
+                val tz = posZ - renderPosZ - 0.5
+                val box = when (sideHit.index) {
+                    2, 3 -> AxisAlignedBB(tx, ty, tz + 0.45, tx + 1.0, ty + 1.0, tz + 0.5)
+                    4, 5 -> AxisAlignedBB(tx + 0.45, ty, tz, tx + 0.5, ty + 1.0, tz + 1.0)
+                    else -> AxisAlignedBB(tx, ty + 0.45, tz, tx + 1.0, ty + 0.5, tz + 1.0)
                 }
-                GL11.glPopMatrix()
-                GL11.glDisable(3042)
-                GL11.glEnable(3553)
-                GL11.glEnable(2929)
-                GL11.glDepthMask(true)
-                GL11.glDisable(2848)
-                GL11.glPopMatrix()
+                val color = if (hitEntity) red else green
+                WorldRenderer3D.box(box, color, color, 2.0f, false)
             }
         }
-    }
-
-    fun drawBox(bb: AxisAlignedBB) {
-        GL11.glBegin(7)
-        GL11.glVertex3d(bb.minX, bb.minY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.minY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ)
-        GL11.glVertex3d(bb.minX, bb.maxY, bb.maxZ)
-        GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ)
-        GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ)
-        GL11.glVertex3d(bb.minX, bb.minY, bb.minZ)
-        GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.minY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.maxY, bb.minZ)
-        GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ)
-        GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.minY, bb.maxZ)
-        GL11.glVertex3d(bb.maxX, bb.minY, bb.maxZ)
-        GL11.glVertex3d(bb.maxX, bb.maxY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.maxY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.minY, bb.minZ)
-        GL11.glVertex3d(bb.minX, bb.minY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.maxY, bb.maxZ)
-        GL11.glVertex3d(bb.minX, bb.maxY, bb.minZ)
-        GL11.glEnd()
     }
 }

@@ -2,7 +2,7 @@ package org.oxygen.injection.mixins;
 
 import org.oxygen.Oxygen;
 import org.oxygen.module.modules.render.ChestESP;
-import org.oxygen.utils.render.OutlineRenderer;
+import org.oxygen.graphics.render3d.effects.OutlineRenderer;
 import net.minecraft.client.model.ModelChest;
 import net.minecraft.client.renderer.tileentity.TileEntityEnderChestRenderer;
 import net.minecraft.tileentity.TileEntityEnderChest;
@@ -46,7 +46,7 @@ public class MixinTileEntityEnderChestRenderer {
         if (this.field_147521_c == null) {
             return;
         }
-        OutlineRenderer.outline(chestESP.getChestESPColours().getRGB(), 3f, false,
+        OutlineRenderer.outline(chestESP.getChestESPColours(), 3f, false,
                 this.field_147521_c::renderAll);
     }
 }

@@ -3,7 +3,6 @@ package org.oxygen.module.modules.player
 import org.oxygen.utils.MinecraftWrapper
 
 import org.oxygen.Oxygen
-import org.oxygen.module.setting.BooleanValue
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.annotations.ModuleInfo
@@ -16,7 +15,7 @@ import net.minecraft.item.ItemArmor
 @ModuleInfo(name = "Teams", category = Category.Player)
 class Teams : Module() {
 
-    private val armor by setting(BooleanValue("Armor", false))
+    private val armor by booleanSetting("Armor", false)
 
     fun isOnSameTeam(entity: Entity): Boolean {
 

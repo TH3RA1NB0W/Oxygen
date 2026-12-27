@@ -10,9 +10,6 @@ import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.module.modules.movement.Fly
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.module.setting.Setting
 import org.oxygen.utils.Message
 import org.oxygen.utils.timer.DelayTimer
@@ -35,15 +32,11 @@ class AntiVoid : Module() {
         private const val SCAN_DEPTH = 64
     }
 
-    private val mode by setting(ModeValue("Mode", "Blink", arrayOf("Blink", "Callback")))
-    private val voidLevel by setting(NumberValue("VoidLevel", 0.0, -256.0, 320.0, 1.0))
-    private val predictTicks by setting(
-        NumberValue("PredictTicks", 20.0, 1.0, 40.0, 1.0, Setting.Visibility { mode == "Blink" })
-    )
-    private val pullbackTime by setting(
-        NumberValue("PullbackTime", 1500.0, 1000.0, 2000.0, 100.0, Setting.Visibility { mode == "Callback" })
-    )
-    private val notify by setting(BooleanValue("Notify", true))
+    private val mode by modeSetting("Mode", "Blink", arrayOf("Blink", "Callback"))
+    private val voidLevel by numberSetting("VoidLevel", 0.0, -256.0, 320.0, 1.0)
+    private val predictTicks by numberSetting("PredictTicks", 20.0, 1.0, 40.0, 1.0, Setting.Visibility { mode == "Blink" })
+    private val pullbackTime by numberSetting("PullbackTime", 1500.0, 1000.0, 2000.0, 100.0, Setting.Visibility { mode == "Callback" })
+    private val notify by booleanSetting("Notify", true)
 
     private var holding = false
     private var heldTicks = 0

@@ -1,7 +1,7 @@
 package org.oxygen.utils.keystrokes
 
 import org.oxygen.Oxygen
-import org.oxygen.module.modules.render.KeyStrokes
+import org.oxygen.gui.hud.elements.KeyStrokesHudElement
 import org.lwjgl.input.Mouse
 
 class MouseButton(
@@ -36,7 +36,7 @@ class MouseButton(
         val top = y + yOffset
         val cps = currentCps()
 
-        if (KeyStrokes.mode.equals("Low", true)) {
+        if (KeyStrokesHudElement.mode.equals("Low", true)) {
             val font = Oxygen.fontmanager.font(18)
             val label = name
             font.drawString(

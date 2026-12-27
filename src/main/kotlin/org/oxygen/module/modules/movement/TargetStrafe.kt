@@ -5,14 +5,12 @@ import org.oxygen.annotations.EventTarget
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.MotionEvent
 import org.oxygen.event.events.Render3DEvent
+import org.oxygen.graphics.render3d.WorldRenderer3D
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.module.modules.combat.AntiBot
 import org.oxygen.module.modules.combat.KillAura
 import org.oxygen.module.modules.player.Teams
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
 import org.oxygen.utils.PlayerUtils
 import org.oxygen.utils.other.MathUtils
 import org.oxygen.utils.rotation.RotationUtils
@@ -35,26 +33,22 @@ import kotlin.math.sin
 @ModuleInfo(name = "TargetStrafe", category = Category.Movement)
 class TargetStrafe : Module() {
 
-    private val radius by setting(NumberValue("Radius", 2.0, 0.1, 5.0, 0.1))
-    private val esp by setting(BooleanValue("ESP", true))
+    private val radius by numberSetting("Radius", 2.0, 0.1, 5.0, 0.1)
+    private val esp by booleanSetting("ESP", true)
 
-    private val targetMode by setting(ModeValue("TargetMode", "Nearby", arrayOf("Nearby", "Priority", "Aura Only")))
-    private val range by setting(NumberValue("Range", 5.0, 1.0, 10.0, 0.1))
+    private val targetMode by modeSetting("TargetMode", "Nearby", arrayOf("Nearby", "Priority", "Aura Only"))
+    private val range by numberSetting("Range", 5.0, 1.0, 10.0, 0.1)
 
-    private val pathMode by setting(ModeValue("PathMode", "Normal", arrayOf("Normal", "Adaptive")))
-    private val behind by setting(BooleanValue("Behind", false))
-    private val offset by setting(
-        NumberValue("Offset", 0.0, -180.0, 180.0, 5.0, visible = { behind })
-    )
-    private val steps by setting(NumberValue("Steps", 60.0, 15.0, 180.0, 1.0))
-    private val jitterDist by setting(NumberValue("JitterDist", 0.0, 0.0, 2.0, 0.1))
-    private val jitterFreq by setting(NumberValue("JitterFreq", 0.5, 0.0, 2.0, 0.1))
+    private val pathMode by modeSetting("PathMode", "Normal", arrayOf("Normal", "Adaptive"))
+    private val behind by booleanSetting("Behind", false)
+    private val offset by numberSetting("Offset", 0.0, -180.0, 180.0, 5.0, visible = { behind })
+    private val steps by numberSetting("Steps", 60.0, 15.0, 180.0, 1.0)
+    private val jitterDist by numberSetting("JitterDist", 0.0, 0.0, 2.0, 0.1)
+    private val jitterFreq by numberSetting("JitterFreq", 0.5, 0.0, 2.0, 0.1)
 
-    private val antiStuck by setting(BooleanValue("AntiStuck", true))
-    private val flypass by setting(BooleanValue("FlyPass", true))
-    private val antiVoid by setting(
-        BooleanValue("AntiVoid", false, visible = { antiStuck })
-    )
+    private val antiStuck by booleanSetting("AntiStuck", true)
+    private val flypass by booleanSetting("FlyPass", true)
+    private val antiVoid by booleanSetting("AntiVoid", false, visible = { antiStuck })
 
     @JvmField
     var target: EntityLivingBase? = null
@@ -354,36 +348,18 @@ class TargetStrafe : Module() {
             alphas[j] = (core * 0.92f + halo * 0.34f).coerceIn(0f, 1f) * breathe
         }
 
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS)
-        try {
-            GL11.glDisable(GL11.GL_TEXTURE_2D)
-            GL11.glDisable(GL11.GL_LIGHTING)
-            GL11.glDisable(GL11.GL_CULL_FACE)
-            GL11.glDisable(GL11.GL_ALPHA_TEST)
-            GL11.glDisable(GL11.GL_DEPTH_TEST)
-            GL11.glDepthMask(false)
-            GL11.glEnable(GL11.GL_BLEND)
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE)
-            GL11.glShadeModel(GL11.GL_SMOOTH)
-
-            GL11.glBegin(GL11.GL_QUADS)
-            for (j in 0 until bands) {
-                val r0 = (rad + offs[j]).toFloat().coerceAtLeast(0f)
-                val r1 = (rad + offs[j + 1]).toFloat().coerceAtLeast(0f)
-                val a0 = alphas[j]
-                val a1 = alphas[j + 1]
-                for (i in 0 until segs) {
-                    GL11.glColor4f(1f, 1f, 1f, a0)
-                    GL11.glVertex3d(cx + r0 * cosT[i], cy, cz + r0 * sinT[i])
-                    GL11.glVertex3d(cx + r0 * cosT[i + 1], cy, cz + r0 * sinT[i + 1])
-                    GL11.glColor4f(1f, 1f, 1f, a1)
-                    GL11.glVertex3d(cx + r1 * cosT[i + 1], cy, cz + r1 * sinT[i + 1])
-                    GL11.glVertex3d(cx + r1 * cosT[i], cy, cz + r1 * sinT[i])
-                }
+        val glow = WorldRenderer3D.mesh(GL11.GL_QUADS, depthTest = false, additive = true)
+        for (j in 0 until bands) {
+            val r0 = (rad + offs[j]).toFloat().coerceAtLeast(0f)
+            val r1 = (rad + offs[j + 1]).toFloat().coerceAtLeast(0f)
+            val a0 = (alphas[j] * 255f + 0.5f).toInt().coerceIn(0, 255) shl 24
+            val a1 = (alphas[j + 1] * 255f + 0.5f).toInt().coerceIn(0, 255) shl 24
+            for (i in 0 until segs) {
+                glow.vertex((cx + r0 * cosT[i]).toFloat(), cy.toFloat(), (cz + r0 * sinT[i]).toFloat(), a0 or 0xFFFFFF)
+                glow.vertex((cx + r0 * cosT[i + 1]).toFloat(), cy.toFloat(), (cz + r0 * sinT[i + 1]).toFloat(), a0 or 0xFFFFFF)
+                glow.vertex((cx + r1 * cosT[i + 1]).toFloat(), cy.toFloat(), (cz + r1 * sinT[i + 1]).toFloat(), a1 or 0xFFFFFF)
+                glow.vertex((cx + r1 * cosT[i]).toFloat(), cy.toFloat(), (cz + r1 * sinT[i]).toFloat(), a1 or 0xFFFFFF)
             }
-            GL11.glEnd()
-        } finally {
-            GL11.glPopAttrib()
         }
     }
 }

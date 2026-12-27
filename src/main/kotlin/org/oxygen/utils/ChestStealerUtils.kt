@@ -3,10 +3,16 @@ package org.oxygen.utils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.entity.EntityPlayerSP
 import net.minecraft.inventory.ContainerChest
+import net.minecraft.item.ItemStack
 import org.oxygen.Oxygen
 import org.oxygen.module.modules.player.ChestStealer
 import org.oxygen.utils.timer.TimerUtil
 
+/**
+ * Shared looting helper used by both ChestStealer (GUI/Silent) and ChestAura. It deliberately works
+ * even when the ChestStealer module itself is toggled off, so ChestAura can loot without requiring
+ * ChestStealer to be enabled; ChestStealer's Delay/OnlyNeeded settings still apply in that case.
+ */
 object ChestStealerUtils {
 
     private val mc: Minecraft = Minecraft.getMinecraft()
@@ -14,9 +20,10 @@ object ChestStealerUtils {
 
     private fun module(): ChestStealer? = Oxygen.moduleManager.getModule("ChestStealer") as? ChestStealer
 
+    /** OnlyNeeded is honoured on its own; it must not depend on another "needs" module being active. */
     fun isSmartMode(): Boolean {
         val module = module() ?: return false
-        return module.smartEnabled && ItemNeeds.hasActiveConsumer()
+        return module.smartEnabled
     }
 
     fun loot(container: ContainerChest, player: EntityPlayerSP): Boolean {
@@ -28,6 +35,7 @@ object ChestStealerUtils {
         for (i in 0 until container.lowerChestInventory.sizeInventory) {
             val stack = container.lowerChestInventory.getStackInSlot(i) ?: continue
             if (smart && !ItemNeeds.isNeeded(stack)) continue
+            if (!canFit(stack)) continue
             mc.playerController.windowClick(container.windowId, i, 0, 1, player)
             timer.reset()
             InventoryActionLock.markAction(module)
@@ -44,13 +52,30 @@ object ChestStealerUtils {
     }
 
     fun hasNeeded(container: ContainerChest): Boolean {
+        val smart = isSmartMode()
         for (i in 0 until container.lowerChestInventory.sizeInventory) {
             val stack = container.lowerChestInventory.getStackInSlot(i) ?: continue
-            if (ItemNeeds.isNeeded(stack)) return true
+            if (smart && !ItemNeeds.isNeeded(stack)) continue
+            if (canFit(stack)) return true
         }
         return false
     }
 
-    fun shouldClose(container: ContainerChest): Boolean =
-        isEmpty(container) || (isSmartMode() && !hasNeeded(container))
+    /** Closes when nothing left in the chest can actually be taken (empty, not needed, or inventory full). */
+    fun shouldClose(container: ContainerChest): Boolean = !hasNeeded(container)
+
+    /** Shift-click moves [stack] into the player's inventory only if there is room for it. */
+    private fun canFit(stack: ItemStack): Boolean {
+        val inventory = MinecraftWrapper.player?.inventory?.mainInventory ?: return false
+        for (slot in inventory) {
+            if (slot == null) return true
+            if (slot.isItemEqual(stack) &&
+                ItemStack.areItemStackTagsEqual(slot, stack) &&
+                slot.stackSize < slot.maxStackSize
+            ) {
+                return true
+            }
+        }
+        return false
+    }
 }

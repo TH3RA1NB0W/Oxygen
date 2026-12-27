@@ -4,14 +4,14 @@ import org.oxygen.Oxygen
 import org.oxygen.command.CommandInfo
 import org.oxygen.command.SimpleCommand
 import org.oxygen.module.Module
-import org.oxygen.module.setting.BooleanValue
-import org.oxygen.module.setting.ColorSetting
-import org.oxygen.module.setting.ListSelectionMode
-import org.oxygen.module.setting.ListValue
-import org.oxygen.module.setting.ModeValue
-import org.oxygen.module.setting.NumberValue
+import org.oxygen.module.setting.settings.BooleanSetting
+import org.oxygen.module.setting.settings.ColorSetting
+import org.oxygen.module.setting.settings.ListSelectionMode
+import org.oxygen.module.setting.settings.ListSetting
+import org.oxygen.module.setting.settings.ModeSetting
+import org.oxygen.module.setting.settings.NumberSetting
 import org.oxygen.module.setting.Setting
-import org.oxygen.module.setting.TextSetting
+import org.oxygen.module.setting.settings.TextSetting
 import org.oxygen.utils.Lang
 
 @CommandInfo(name = "Setting", primaryNames = ["setting", "set"])
@@ -35,12 +35,12 @@ class CSetting : SimpleCommand() {
         }
         val input = args[2]
         when (setting) {
-            is ModeValue -> setModeValue(module, setting, input)
-            is NumberValue -> setNumberValue(module, setting, input)
-            is BooleanValue -> setBooleanValue(module, setting, input)
+            is ModeSetting -> setModeValue(module, setting, input)
+            is NumberSetting -> setNumberValue(module, setting, input)
+            is BooleanSetting -> setBooleanValue(module, setting, input)
             is TextSetting -> setTextValue(module, setting, input)
             is ColorSetting -> setColorValue(module, setting, input)
-            is ListValue -> setListValue(module, setting, input)
+            is ListSetting -> setListValue(module, setting, input)
             else -> {
                 logger.error(Lang.tr("command.setting.unsupported", setting.name))
                 return true
@@ -50,7 +50,7 @@ class CSetting : SimpleCommand() {
         return true
     }
 
-    private fun setModeValue(module: Module, setting: ModeValue, input: String) {
+    private fun setModeValue(module: Module, setting: ModeSetting, input: String) {
         if (setting.setMode(input)) {
             logger.info(Lang.tr("command.setting.mode_set", module.name, setting.name, setting.value))
         } else {
@@ -65,7 +65,7 @@ class CSetting : SimpleCommand() {
         }
     }
 
-    private fun setNumberValue(module: Module, setting: NumberValue, input: String) {
+    private fun setNumberValue(module: Module, setting: NumberSetting, input: String) {
         val value = input.toDoubleOrNull()
         if (value == null || value.isNaN() || value.isInfinite()) {
             logger.error(Lang.tr("command.setting.number_invalid", input))
@@ -88,7 +88,7 @@ class CSetting : SimpleCommand() {
         }
     }
 
-    private fun setBooleanValue(module: Module, setting: BooleanValue, input: String) {
+    private fun setBooleanValue(module: Module, setting: BooleanSetting, input: String) {
         val value = when (input.lowercase()) {
             "true" -> true
             "false" -> false
@@ -120,7 +120,7 @@ class CSetting : SimpleCommand() {
         logger.info(Lang.tr("command.setting.color_set", module.name, setting.name, String.format("#%08X", setting.value)))
     }
 
-    private fun setListValue(module: Module, setting: ListValue, input: String) {
+    private fun setListValue(module: Module, setting: ListSetting, input: String) {
         val tokens = if (setting.mode == ListSelectionMode.MULTIPLE) {
             input.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         } else {

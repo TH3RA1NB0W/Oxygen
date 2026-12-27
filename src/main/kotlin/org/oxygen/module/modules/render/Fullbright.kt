@@ -1,7 +1,6 @@
 package org.oxygen.module.modules.render
 
 import org.oxygen.annotations.EventTarget
-import org.oxygen.module.setting.ModeValue
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
@@ -11,7 +10,7 @@ import net.minecraft.potion.PotionEffect
 
 @ModuleInfo(name = "Fullbright", category = Category.Render)
 class Fullbright : Module() {
-    private val mode by setting(ModeValue("Mode", "Gamma", arrayOf("Gamma", "Potion")))
+    private val mode by modeSetting("Mode", "Gamma", arrayOf("Gamma", "Potion"))
     var oldGammaSetting = 0f
 
     @EventTarget

@@ -15,27 +15,41 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 8
+      - name: Set up JDK 8 (compile/run toolchain)
         uses: actions/setup-java@v4
         with:
           distribution: zulu
           java-version: '8'
+
+      # Gradle 8.14.9 runs on JDK 17 while the project compiles against the JDK 8 toolchain
+      # (matches gradlew-jdk8.cmd locally). This step comes last so JAVA_HOME points to 17.
+      - name: Set up JDK 17 (Gradle runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
           cache: gradle
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
       - name: Build with Gradle
-        run: ./gradlew build --no-daemon --stacktrace
+        run: ./gradlew -Dorg.gradle.java.installations.paths="$JAVA_HOME_8_X64" build --no-daemon --stacktrace
 
       - name: Prepare artifact
         id: artifact
         run: |
           set -euo pipefail
           ls -la build/libs
-          jar=$(find build/libs -maxdepth 1 -type f -name 'Oxygen-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)
+          jar=$(find build/libs -maxdepth 1 -type f -name 'Oxygen-*.jar' \
+            ! -name '*-dev.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | sort | head -n 1)
           if [ -z "$jar" ]; then
-            echo "No Oxygen build artifact found in build/libs" >&2
+            echo "No remapped Oxygen build artifact found in build/libs" >&2
+            exit 1
+          fi
+          # The production jar must embed the coroutines JVM artifact or ComposeHost fails at runtime.
+          if ! unzip -l "$jar" | grep -q 'META-INF/jar/kotlinx-coroutines-core-jvm-.*\.jar'; then
+            echo "Missing META-INF/jar/kotlinx-coroutines-core-jvm-*.jar in $jar" >&2
             exit 1
           fi
           out="build/libs/Oxygen-${GITHUB_SHA::7}.jar"
