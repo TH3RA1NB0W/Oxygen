@@ -30,11 +30,13 @@ internal object Overlay3DShader {
 
     private var vbo = 0
     private var staging: ByteBuffer? = null
+    private var previousProgram = 0
 
     fun ensureLoaded(): Boolean = ShaderManager.acquire(DEFINITION) != null
 
     fun begin(proj: FloatBuffer, modelView: FloatBuffer): GlShader? {
         val shader = ShaderManager.acquire(DEFINITION) ?: return null
+        previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM)
         shader.use()
         proj.position(0)
         shader.uniformMatrix4("uProj", false, proj)
@@ -70,12 +72,12 @@ internal object Overlay3DShader {
         return true
     }
 
-    /** Unbinds attributes, restores the caller's array-buffer binding and clears the program. */
+    /** Unbinds attributes, restores the caller's array-buffer binding and the program bound before [begin]. */
     fun end(prevArrayBuffer: Int) {
         GL20.glDisableVertexAttribArray(ATTR_POS)
         GL20.glDisableVertexAttribArray(ATTR_COLOR)
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevArrayBuffer)
-        GL20.glUseProgram(0)
+        GL20.glUseProgram(previousProgram)
     }
 
     private fun ensureVbo(): Int {

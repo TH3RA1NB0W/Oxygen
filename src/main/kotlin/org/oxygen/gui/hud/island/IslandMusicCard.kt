@@ -1,8 +1,7 @@
 package org.oxygen.gui.hud.island
 
-import org.lwjgl.BufferUtils
-import org.lwjgl.opengl.GL11
-import org.lwjgl.opengl.GL12
+import net.minecraft.util.ResourceLocation
+import org.oxygen.graphics.core.ManagedTexture
 import org.oxygen.gui.hud.HudSpace
 import org.oxygen.gui.icons.OxygenIcons
 import java.awt.RenderingHints
@@ -23,12 +22,13 @@ class IslandMusicCard : IslandCard(1) {
     private var frame: IslandMusicService.Track? = null
     private var marqueeKey = ""
     private var marqueeStartNs = 0L
-    private var coverTexture = 0
     private var coverKey = ""
+    private val coverTexture = ManagedTexture(COVER_TEXTURE_LOCATION, blur = true)
 
     override fun onDeactivated() {
         frame = null
         marqueeKey = ""
+        releaseCover()
     }
 
     fun prepare(space: HudSpace, deltaMs: Float, track: IslandMusicService.Track, screenWidth: Float) {
@@ -81,12 +81,13 @@ class IslandMusicCard : IslandCard(1) {
     }
 
     private fun drawCover(draw: IslandDraw, coverY: Float, alpha: Float) {
-        if (coverTexture != 0) {
+        val textureId = coverTexture.textureId
+        if (textureId != 0) {
             // Renderer2D pads textured quads by its 2.5-unit AA margin without remapping UVs, so
             // expand the UVs to keep the whole cover framed inside the rounded shape bounds.
             val uvPad = TEXTURE_QUAD_MARGIN / draw.vs(COVER_SIZE)
             draw.texture(
-                coverTexture, PAD_L, coverY, COVER_SIZE, COVER_SIZE, COVER_RADIUS,
+                textureId, PAD_L, coverY, COVER_SIZE, COVER_SIZE, COVER_RADIUS,
                 -uvPad, -uvPad, 1f + uvPad, 1f + uvPad, islandAlpha(0xFFFFFFFF.toInt(), alpha)
             )
         } else {
@@ -112,7 +113,7 @@ class IslandMusicCard : IslandCard(1) {
         )
     }
 
-    // ---- album artwork (GL upload happens here on the client render thread) ----
+    // ---- album artwork (CPU decode here; GL texture upload/lifecycle lives in ManagedTexture) ----
 
     private fun syncCover(trackKey: String) {
         val art = IslandMusicService.artwork?.takeIf { it.key == trackKey }
@@ -120,15 +121,13 @@ class IslandMusicCard : IslandCard(1) {
         if (key == coverKey) return
         releaseCover()
         coverKey = key
-        if (art != null) {
-            coverTexture = uploadCover(decodeCover(art.bytes))
-        }
+        val image = art?.let { decodeCover(it.bytes) } ?: return
+        coverTexture.update(image)
     }
 
     private fun releaseCover() {
-        val old = coverTexture
-        coverTexture = 0
-        if (old != 0) runCatching { GL11.glDeleteTextures(old) }
+        coverTexture.delete()
+        coverKey = ""
     }
 
     /** Center-crops the thumbnail to a square and downsamples it to the tiny on-screen cover size. */
@@ -155,43 +154,6 @@ class IslandMusicCard : IslandCard(1) {
             g.dispose()
         }
         return out
-    }
-
-    private fun uploadCover(image: BufferedImage?): Int {
-        if (image == null) return 0
-        val w = image.width
-        val h = image.height
-        val pixels = BufferUtils.createByteBuffer(w * h * 4)
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val argb = image.getRGB(x, y)
-                pixels.put((argb shr 16).toByte())
-                    .put((argb shr 8).toByte())
-                    .put(argb.toByte())
-                    .put((argb ushr 24).toByte())
-            }
-        }
-        pixels.flip()
-        var id = 0
-        try {
-            id = GL11.glGenTextures()
-            if (id == 0) return 0
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id)
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR)
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR)
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE)
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE)
-            GL11.glTexImage2D(
-                GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, w, h, 0,
-                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels
-            )
-        } catch (_: Throwable) {
-            if (id != 0) runCatching { GL11.glDeleteTextures(id) }
-            id = 0
-        } finally {
-            runCatching { GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0) }
-        }
-        return id
     }
 
     // ---- text ----
@@ -319,11 +281,11 @@ class IslandMusicCard : IslandCard(1) {
         private const val CONTENT_MAX = 190f
         private const val MIN_WIDTH = 126f
         private const val MAX_WIDTH = 244f
-        // TextBridge/OFontRenderer renders nominal logical font px at half the glyph size
-        // (OxygenFont NOMINAL_RATIO = 0.5), so sizes are doubled here to make the on-screen
-        // proportions match the 12.5 / 9.5 px design tokens.
-        private const val TITLE_FONT = 25f
-        private const val SUB_FONT = 19f
+        // Match Epsilon's rendered glyph size: MusicInstance.TITLE_SCALE = 10.0 em px and the
+        // merged subtitle line uses ARTIST_SCALE = 8.4 em px (Epsilon's source line is 7.6).
+        // islandFont() doubles because OFontRenderer renders a nominal size at half its em height.
+        private val TITLE_FONT = islandFont(10.0f)
+        private val SUB_FONT = islandFont(8.4f)
         private const val TEXT_LINE_GAP = 1f
         private const val SUB_SEP = "\u00B7"
         private const val SUB_SEP_GAP = 3f
@@ -334,6 +296,7 @@ class IslandMusicCard : IslandCard(1) {
         private const val FALLBACK_ICON_SIZE = 28f
         private const val MUSIC_ICON = "\ue405"
         private const val COVER_TEXTURE_SIZE = 128
+        private val COVER_TEXTURE_LOCATION = ResourceLocation("oxygen", "island_album_cover")
         private const val TEXTURE_QUAD_MARGIN = 2.5f
     }
 }

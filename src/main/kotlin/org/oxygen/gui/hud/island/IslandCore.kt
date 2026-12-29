@@ -24,6 +24,14 @@ object IslandPalette {
     const val TEXT_SHADOW = 0x96000000.toInt()
 }
 
+/**
+ * Converts an Epsilon-Edit logical font size (1 unit = 1 em in GUI-scaled pixels, e.g. Epsilon's
+ * `TEXT_SCALE = 9.2f`) to the nominal size expected by [HudSpace]/`TextBridge`. OxygenFont renders a
+ * nominal size at half its em height (`NOMINAL_RATIO = 0.5`, `emLogical = font.size2D * 0.5`), so
+ * Island text must pass `islandFont(emPx) = 2 * emPx` to match Epsilon's on-screen glyph size.
+ */
+fun islandFont(emPx: Float): Float = emPx * 2f
+
 fun islandAlpha(color: Int, mul: Float): Int {
     val a = (((color ushr 24) and 0xFF) * mul.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
     return (color and 0xFFFFFF) or (a shl 24)
@@ -159,10 +167,14 @@ class IslandDraw(
 
     fun text(
         size: Float, text: String, x: Float, top: Float, color: Int,
-        centered: Boolean = false, shadow: Boolean = false, font: String = ""
+        centered: Boolean = false, shadow: Boolean = false, font: String = "",
+        glowRadius: Float = 0f, glowPasses: Int = 1
     ) {
         if (text.isEmpty() || (color ushr 24) == 0) return
-        space.drawText(canvas, text, originX + x, originY + top, size, color, centered, shadow, font)
+        space.drawText(
+            canvas, text, originX + x, originY + top, size, color, centered, shadow, font,
+            glowRadius, glowPasses
+        )
     }
 
     fun textWidth(size: Float, text: String): Float = space.textWidth(text, size)

@@ -167,12 +167,16 @@ class Canvas2D(val renderer: Renderer2D = Renderer2D()) {
     fun text(
         x: Float, y: Float, text: String, baseSize: Int, color: Int,
         centered: Boolean = false, tracking: Float = 0f, font: String = "",
-        shadow: Boolean = false
+        shadow: Boolean = false,
+        glowRadius: Float = 0f, glowPasses: Int = 1
     ) {
         if (text.isEmpty()) return
         queue.add(
             currentScissor,
-            Render2DCommand.Text(RectF(x, y, 0f, 0f), x, y, text, baseSize, color, centered, tracking, font, shadow)
+            Render2DCommand.Text(
+                RectF(x, y, 0f, 0f), x, y, text, baseSize, color, centered, tracking, font, shadow,
+                glowRadius, glowPasses
+            )
         )
     }
 

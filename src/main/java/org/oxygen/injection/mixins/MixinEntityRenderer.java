@@ -68,7 +68,17 @@ public abstract class MixinEntityRenderer {
 		WorldRenderer3D.flushDeferred();
 	}
 
-	/** Safety net: flushes anything still pending if the OptiFine-specific hook above did not run. */
+	/**
+	 * Safety net: flush deferred 3D overlays at the end of the world pass (final framebuffer bound,
+	 * before HUD/GUI drawing) if the OptiFine hook above did not run. No-op when nothing is pending,
+	 * which is the normal case for both vanilla and a matched OptiFine endRender hook.
+	 */
+	@Inject(method = "renderWorldPass", at = {@At("RETURN")})
+	private void oxygen$flushDeferredAfterWorldPass(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
+		WorldRenderer3D.flushDeferred();
+	}
+
+	/** Last-resort safety net (after HUD/GUI) for frames whose world pass aborted before the hook above. */
 	@Inject(method = "updateCameraAndRender", at = {@At("RETURN")})
 	private void oxygen$flushDeferredFallback(float partialTicks, long nanoTime, CallbackInfo callbackInfo) {
 		WorldRenderer3D.flushDeferred();

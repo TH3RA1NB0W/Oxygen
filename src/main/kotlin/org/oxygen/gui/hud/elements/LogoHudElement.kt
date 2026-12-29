@@ -16,7 +16,7 @@ fun withAlpha(color: Color, alpha: Float): Int {
     return (color.rgb and 0xFFFFFF) or (a shl 24)
 }
 
-object LogoHudElement : HudElement("logo", "Watermark", 6f, 7f) {
+object LogoHudElement : HudElement("logo", "Watermark", 6f, 7f, defaultVisible = false) {
 
     val showCoords by booleanSetting("ShowCoords", true)
 

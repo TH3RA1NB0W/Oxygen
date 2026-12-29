@@ -21,6 +21,7 @@
     "MixinBlockRendererDispatcher",
     "MixinEntityPlayerSP",
     "MixinEntityRenderer",
+    "MixinEntityRendererWeather",
     "MixinEntityThrowable",
     "MixinGuiChat",
     "MixinGuiContainer",
@@ -34,11 +35,13 @@
     "MixinMovementInputFromOptions",
     "MixinPlayerControllerMP",
     "MixinRenderEntityItem",
+    "MixinRenderGlobalWeather",
     "MixinRendererLivingEntity",
     "MixinSplashProgress",
     "MixinSplashRenderer",
     "MixinTextureManager",
     "MixinVisGraph",
-    "MixinWorldRenderer"
+    "MixinWorldRenderer",
+    "MixinWorldWeather"
   ]
 }

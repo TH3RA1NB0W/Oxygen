@@ -1,6 +1,7 @@
 package org.oxygen.graphics.effects
 
 import org.oxygen.Oxygen
+import org.oxygen.graphics.core.GlState
 import org.oxygen.graphics.shaders.BlurShader
 import org.oxygen.graphics.shaders.GlShader
 import org.oxygen.utils.Helper
@@ -134,16 +135,8 @@ object BlurEngine {
 
     private const val GL_CLAMP_TO_EDGE = 33071
 
-    private const val GL_FRAMEBUFFER = 36160
     private const val GL_FRAMEBUFFER_BINDING = 36006
-    private const val GL_READ_BUFFER = 3073
     private const val GL_COLOR_ATTACHMENT0 = 36064
-    private const val GL_DEPTH_ATTACHMENT = 36096
-    private const val GL_STENCIL_ATTACHMENT = 36128
-    private const val GL_DEPTH_COMPONENT24 = 33190
-    private const val GL_DEPTH24_STENCIL8 = 35056
-    private const val GL_RENDERBUFFER = 36161
-    private const val GL_ACTIVE_TEXTURE = 34016
 
     private val buffers = ArrayList<Framebuffer>()
 
@@ -152,8 +145,6 @@ object BlurEngine {
     private var scene: Framebuffer? = null
 
     private var output: Framebuffer? = null
-
-    private var stencilRenderbuffer = -1
 
     private var unavailable = false
 
@@ -167,28 +158,6 @@ object BlurEngine {
 
     private var selfCheckCount = 0
     private var selfCheckFrame = -1000L
-
-    private var savedBlend = false
-    private var savedDepth = false
-    private var savedAlphaTest = false
-    private var savedCullFace = false
-    private var savedLighting = false
-    private var savedTexture = false
-    private var savedScissor = false
-    private var savedStencil = false
-    private var savedFog = false
-    private var savedPolygonOffsetFill = false
-    private var savedPolygonOffsetLine = false
-    private var savedShadeModel = GL11.GL_SMOOTH
-    private var savedDepthMask = true
-    private val savedColorMask = IntArray(4)
-    private val savedScissorBox = IntArray(4)
-
-    private val savedPolygonMode = IntArray(2) { GL11.GL_FILL }
-
-    private val colorMaskBuffer = BufferUtils.createIntBuffer(16)
-    private val scissorBuffer = BufferUtils.createIntBuffer(16)
-    private val polygonModeBuffer = BufferUtils.createIntBuffer(16)
 
     private class Region(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width: Int get() = right - left
@@ -218,8 +187,7 @@ object BlurEngine {
 
         return try {
             beginFrame()
-            saveState()
-            val previousTextureUnit = GL11.glGetInteger(GL_ACTIVE_TEXTURE)
+            val savedState = GlState.capture()
             GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit)
             try {
                 preparePipelineState()
@@ -255,12 +223,11 @@ object BlurEngine {
                 selfCheckOnce(panel, factorX, factorY)
                 true
             } finally {
-                mc.framebuffer?.bindFramebuffer(true)
-                GlStateManager.setActiveTexture(previousTextureUnit)
                 if (panel.overlayValue) {
+                    mc.framebuffer?.bindFramebuffer(true)
                     mc.entityRenderer.setupOverlayRendering()
                 }
-                restoreState()
+                savedState.restore()
             }
         } catch (t: Throwable) {
             Oxygen.logger.error("[Blur] 渲染失败，已停用模糊", t)
@@ -486,9 +453,8 @@ object BlurEngine {
             "[Blur] 自检 #$selfCheckCount / 内核 $kernel / 绑定 FBO=$binding" +
                     " / 面板=${panel.x},${panel.y} ${panel.width}x${panel.height}" +
                     " / 发光=${if (panel.glowOverridden) panel.glowSpec?.size ?: "关" else glow?.size ?: "关"}" +
-                    " / 进入时 alphaTest=$savedAlphaTest stencil=$savedStencil" +
-                    " polygon=${savedPolygonMode[0]}/${savedPolygonMode[1]}(6914=填充 6913=线框)" +
-                    " shade=$savedShadeModel(7425=平滑 7424=平面)" +
+                    " / 当前 alphaTest=${GL11.glIsEnabled(GL11.GL_ALPHA_TEST)}" +
+                    " depth=${GL11.glIsEnabled(GL11.GL_DEPTH_TEST)}" +
                     "：面板中心 scene=$scenePixel output=$outputPixel"
         )
         mc.framebuffer?.bindFramebuffer(true)
@@ -852,8 +818,6 @@ object BlurEngine {
             selfCheckCount = 0
             selfCheckFrame = -1000L
 
-            installStencilBuffer()
-
             Oxygen.logger.info(
                 "[Blur] 已初始化：${mc.displayWidth}x${mc.displayHeight} / 内核 ${kernel.name} / $ITERATIONS 级"
             )
@@ -974,38 +938,6 @@ object BlurEngine {
         resetColor()
     }
 
-    private fun installStencilBuffer() {
-        val main = mc.framebuffer ?: return
-        if (main.depthBuffer <= -1) {
-            return
-        }
-
-        main.bindFramebuffer(true)
-        val previousDepth = main.depthBuffer
-        OpenGlHelper.glDeleteRenderbuffers(previousDepth)
-
-        val combined = OpenGlHelper.glGenRenderbuffers()
-        OpenGlHelper.glBindRenderbuffer(GL_RENDERBUFFER, combined)
-        OpenGlHelper.glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, mc.displayWidth, mc.displayHeight)
-        OpenGlHelper.glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, combined)
-        OpenGlHelper.glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, combined)
-
-        if (OpenGlHelper.glCheckFramebufferStatus(GL_FRAMEBUFFER) != OpenGlHelper.GL_FRAMEBUFFER_COMPLETE) {
-            Oxygen.logger.warn("[Blur] depth-stencil 附件不可用，回滚为普通深度缓冲")
-            OpenGlHelper.glDeleteRenderbuffers(combined)
-            val depthOnly = OpenGlHelper.glGenRenderbuffers()
-            OpenGlHelper.glBindRenderbuffer(GL_RENDERBUFFER, depthOnly)
-            OpenGlHelper.glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mc.displayWidth, mc.displayHeight)
-            OpenGlHelper.glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthOnly)
-            main.depthBuffer = depthOnly
-            stencilRenderbuffer = -1
-            return
-        }
-
-        stencilRenderbuffer = combined
-        main.depthBuffer = -1
-    }
-
     private fun release() {
         buffers.forEach { runCatching { it.deleteFramebuffer() } }
         buffers.clear()
@@ -1021,88 +953,6 @@ object BlurEngine {
         contentReady = false
         covered.clear()
         lastFrame = -1L
-
-        if (stencilRenderbuffer > -1) {
-            runCatching { OpenGlHelper.glDeleteRenderbuffers(stencilRenderbuffer) }
-            stencilRenderbuffer = -1
-        }
-    }
-
-    private fun saveState() {
-        savedBlend = GL11.glIsEnabled(GL11.GL_BLEND)
-        savedDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST)
-        savedAlphaTest = GL11.glIsEnabled(GL11.GL_ALPHA_TEST)
-        savedCullFace = GL11.glIsEnabled(GL11.GL_CULL_FACE)
-        savedLighting = GL11.glIsEnabled(GL11.GL_LIGHTING)
-        savedTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-        savedScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
-        savedStencil = GL11.glIsEnabled(GL11.GL_STENCIL_TEST)
-        savedFog = GL11.glIsEnabled(GL11.GL_FOG)
-        savedPolygonOffsetFill = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL)
-        savedPolygonOffsetLine = GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_LINE)
-
-        savedDepthMask = true
-        savedColorMask.fill(1)
-        savedScissorBox.fill(0)
-        savedShadeModel = GL11.GL_SMOOTH
-        savedPolygonMode[0] = GL11.GL_FILL
-        savedPolygonMode[1] = GL11.GL_FILL
-        runCatching {
-            savedDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK)
-            savedShadeModel = GL11.glGetInteger(GL11.GL_SHADE_MODEL)
-            colorMaskBuffer.clear()
-            GL11.glGetInteger(GL11.GL_COLOR_WRITEMASK, colorMaskBuffer)
-            for (i in 0..3) {
-                savedColorMask[i] = colorMaskBuffer.get(i)
-            }
-            scissorBuffer.clear()
-            GL11.glGetInteger(GL11.GL_SCISSOR_BOX, scissorBuffer)
-            for (i in 0..3) {
-                savedScissorBox[i] = scissorBuffer.get(i)
-            }
-            polygonModeBuffer.clear()
-            GL11.glGetInteger(GL11.GL_POLYGON_MODE, polygonModeBuffer)
-            savedPolygonMode[0] = polygonModeBuffer.get(0)
-            savedPolygonMode[1] = polygonModeBuffer.get(1)
-        }
-    }
-
-    private fun restoreState() {
-        resetColor()
-        GL11.glDepthMask(savedDepthMask)
-        GlStateManager.depthMask(savedDepthMask)
-        val mask = savedColorMask
-        GL11.glColorMask(mask[0] != 0, mask[1] != 0, mask[2] != 0, mask[3] != 0)
-        GlStateManager.colorMask(mask[0] != 0, mask[1] != 0, mask[2] != 0, mask[3] != 0)
-        if (savedTexture) GlStateManager.enableTexture2D() else GlStateManager.disableTexture2D()
-        if (savedBlend) GlStateManager.enableBlend() else GlStateManager.disableBlend()
-        if (savedDepth) GlStateManager.enableDepth() else GlStateManager.disableDepth()
-        if (savedAlphaTest) GlStateManager.enableAlpha() else GlStateManager.disableAlpha()
-        if (savedCullFace) GlStateManager.enableCull() else GlStateManager.disableCull()
-        if (savedLighting) GlStateManager.enableLighting() else GlStateManager.disableLighting()
-
-        if (savedStencil) GL11.glEnable(GL11.GL_STENCIL_TEST) else GL11.glDisable(GL11.GL_STENCIL_TEST)
-        GL11.glPolygonMode(GL11.GL_FRONT, savedPolygonMode[0])
-        GL11.glPolygonMode(GL11.GL_BACK, savedPolygonMode[1])
-        GL11.glShadeModel(savedShadeModel)
-        if (savedFog) GlStateManager.enableFog() else GlStateManager.disableFog()
-        if (savedPolygonOffsetFill) {
-            GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL)
-        } else {
-            GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL)
-        }
-        if (savedPolygonOffsetLine) {
-            GL11.glEnable(GL11.GL_POLYGON_OFFSET_LINE)
-        } else {
-            GL11.glDisable(GL11.GL_POLYGON_OFFSET_LINE)
-        }
-
-        GL11.glScissor(savedScissorBox[0], savedScissorBox[1], savedScissorBox[2], savedScissorBox[3])
-        if (savedScissor) {
-            GL11.glEnable(GL11.GL_SCISSOR_TEST)
-        } else {
-            GL11.glDisable(GL11.GL_SCISSOR_TEST)
-        }
     }
 
     const val DEFAULT_GLOW_COLOR = 0xFFB8D7F0.toInt()

@@ -1,8 +1,16 @@
 param([string]$ArtOut = '')
 $ErrorActionPreference = 'Stop'
+
+# Capability probe: the SMTC WinRT types exist on Windows 10 1809+ only. Exit code 2 tells the host
+# that this Windows cannot run SMTC so polling stops instead of respawning this script forever.
 try {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+} catch {
+    exit 2
+}
+
+try {
     $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
         $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
     })[0]

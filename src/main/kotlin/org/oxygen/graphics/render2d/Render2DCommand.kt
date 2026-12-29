@@ -83,6 +83,10 @@ sealed interface Render2DCommand {
         /** Empty means the default UI font; otherwise a named font such as `icons.ttf`. */
         val fontName: String = "",
         /** Draws a 0.5px drop shadow (OFontRenderer.drawStringWithShadow semantics). */
-        val shadow: Boolean = false
+        val shadow: Boolean = false,
+        /** Outer-glow blur radius in virtual canvas units; 0 disables the glow pass. */
+        val glowRadius: Float = 0f,
+        /** Number of stacked glow passes behind the crisp glyphs (1..5). */
+        val glowPasses: Int = 1
     ) : Render2DCommand
 }

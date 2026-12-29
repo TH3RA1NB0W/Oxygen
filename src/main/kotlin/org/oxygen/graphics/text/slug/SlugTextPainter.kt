@@ -1,6 +1,7 @@
 package org.oxygen.graphics.text.slug
 
 import org.oxygen.graphics.text.core.GlyphStore
+import org.oxygen.graphics.text.core.RasterGlyph
 import org.oxygen.graphics.text.shaping.ShapedGlyph
 import org.oxygen.graphics.text.shaping.ShapingProvider
 
@@ -21,10 +22,13 @@ class SlugTextPainter(
     private val headerCache: HashMap<Int, Int>,
     private val emLogical: Float,
     private val baseline: Float,
-    private val view: SlugRenderer.SlugView,
+    /** Null while [SlugRenderer.isBatching] (the run captured its own view). */
+    private val view: SlugRenderer.SlugView?,
     private val onDecoration: (x0: Float, x1: Float, y: Float, thickness: Float, color: Int) -> Unit,
     /** 字形间追加字距（GUI 单位），仅用于 tracking 文本。 */
-    private val tracking: Float = 0f
+    private val tracking: Float = 0f,
+    /** 外发光模糊半径（GUI 逻辑像素）；> 0 时字形以模糊覆盖度模式（mode 2）提交。 */
+    private val glowRadiusLogical: Float = 0f
 ) {
 
     private class VertexSink(initialVertices: Int) {
@@ -64,7 +68,14 @@ class SlugTextPainter(
         }
     }
 
-    private val sink = VertexSink(256)
+    // One painter is alive at a time on the render thread, so the vertex scratch is shared across
+    // draws instead of allocating a fresh ~14 KB FloatArray per string. Reset on construction so a
+    // dropped painter can never leak vertices into the next one.
+    private val sink: VertexSink get() = sharedSink
+
+    init {
+        sharedSink.reset()
+    }
 
     /**
      * 绘制一段不含 § 码的文本，返回本段结束后的 penX。
@@ -87,6 +98,7 @@ class SlugTextPainter(
         val g = ((color shr 8) and 0xFF) / 255f
         val b = (color and 0xFF) / 255f
         val a = ((color ushr 24) and 0xFF) / 255f
+        val mode = if (glowRadiusLogical > 0f) MODE_GLOW else MODE_ANALYTIC
         val lastIndex = glyphs.size - 1
         for (glyphIndex in 0 until glyphs.size) {
             val glyph = glyphs[glyphIndex]
@@ -112,11 +124,17 @@ class SlugTextPainter(
                         val bottom = top + local.sizeY * emLogical
                         val scaleX = local.sizeX * emLogical
                         val scaleY = local.sizeY * emLogical
-                        sink.addVertex(left, top, 0f, 1f, headerValue, r, g, b, a, 0f, 0f, 0f, scaleX, scaleY)
-                        sink.addVertex(left, bottom, 0f, 0f, headerValue, r, g, b, a, 0f, 0f, 0f, scaleX, scaleY)
-                        sink.addVertex(right, bottom, 1f, 0f, headerValue, r, g, b, a, 0f, 0f, 0f, scaleX, scaleY)
-                        sink.addVertex(right, top, 1f, 1f, headerValue, r, g, b, a, 0f, 0f, 0f, scaleX, scaleY)
+                        sink.addVertex(left, top, 0f, 1f, headerValue, r, g, b, a, mode, 0f, 0f, scaleX, scaleY)
+                        sink.addVertex(left, bottom, 0f, 0f, headerValue, r, g, b, a, mode, 0f, 0f, scaleX, scaleY)
+                        sink.addVertex(right, bottom, 1f, 0f, headerValue, r, g, b, a, mode, 0f, 0f, scaleX, scaleY)
+                        sink.addVertex(right, top, 1f, 1f, headerValue, r, g, b, a, mode, 0f, 0f, scaleX, scaleY)
+                    } else if (header < 0 && glowRadiusLogical <= 0f) {
+                        // SLUG 数据纹理容量耗尽：按轮廓现栅格化到 R8 回退图集
+                        val raster = data.raster ?: GlyphRasterAtlas.lazyRaster(provider, faceId, data.glyphKey)
+                        if (raster != null) emitRasterQuad(data.glyphKey, raster, gx, r, g, b, a)
                     }
+                } else if (data.raster != null && glowRadiusLogical <= 0f) {
+                    emitRasterQuad(data.glyphKey, data.raster, gx, r, g, b, a)
                 }
             }
             val penAfter = gx + glyph.xAdvance * emLogical
@@ -133,11 +151,51 @@ class SlugTextPainter(
 
     var strikeOffset: Float = 0f
 
+    /** R8 覆盖度回退字形：mode 1 采样 uAtlas 的覆盖度（UV 由 GlyphRasterAtlas 图集给出）。 */
+    private fun emitRasterQuad(
+        glyphKey: Int, raster: RasterGlyph, gx: Float,
+        r: Float, g: Float, b: Float, a: Float
+    ) {
+        val sprite = GlyphRasterAtlas.sprite(faceId, glyphKey, raster) ?: return
+        val local = raster.local
+        val left = gx + local.originX * emLogical
+        val top = baseline - (local.originY + local.sizeY) * emLogical
+        val right = left + local.sizeX * emLogical
+        val bottom = top + local.sizeY * emLogical
+        sink.addVertex(left, top, 0f, 1f, 0f, r, g, b, a, MODE_ATLAS, sprite.u0, sprite.vTop, 0f, 0f)
+        sink.addVertex(left, bottom, 0f, 0f, 0f, r, g, b, a, MODE_ATLAS, sprite.u0, sprite.vBottom, 0f, 0f)
+        sink.addVertex(right, bottom, 1f, 0f, 0f, r, g, b, a, MODE_ATLAS, sprite.u1, sprite.vBottom, 0f, 0f)
+        sink.addVertex(right, top, 1f, 1f, 0f, r, g, b, a, MODE_ATLAS, sprite.u1, sprite.vTop, 0f, 0f)
+    }
+
+    /** 提交一个已定位的 SLUG 字形 quad（布局缓存命中路径，mode 0）。 */
+    fun emitSlugQuad(
+        left: Float, top: Float, right: Float, bottom: Float,
+        header: Int, scaleX: Float, scaleY: Float, color: Int
+    ) {
+        val r = ((color shr 16) and 0xFF) / 255f
+        val g = ((color shr 8) and 0xFF) / 255f
+        val b = (color and 0xFF) / 255f
+        val a = ((color ushr 24) and 0xFF) / 255f
+        val headerValue = header.toFloat()
+        sink.addVertex(left, top, 0f, 1f, headerValue, r, g, b, a, MODE_ANALYTIC, 0f, 0f, scaleX, scaleY)
+        sink.addVertex(left, bottom, 0f, 0f, headerValue, r, g, b, a, MODE_ANALYTIC, 0f, 0f, scaleX, scaleY)
+        sink.addVertex(right, bottom, 1f, 0f, headerValue, r, g, b, a, MODE_ANALYTIC, 0f, 0f, scaleX, scaleY)
+        sink.addVertex(right, top, 1f, 1f, headerValue, r, g, b, a, MODE_ANALYTIC, 0f, 0f, scaleX, scaleY)
+    }
+
     /** 提交当前累积的一批字形（文本段结束时调用）。 */
     fun flush() {
         if (sink.vertexCount > 0) {
-            SlugRenderer.drawBatch(sink.data, sink.vertexCount, view)
+            SlugRenderer.submit(sink.data, sink.vertexCount, view, glowRadiusLogical)
             sink.reset()
         }
+    }
+
+    private companion object {
+        const val MODE_ANALYTIC = 0f
+        const val MODE_ATLAS = 1f
+        const val MODE_GLOW = 2f
+        val sharedSink = VertexSink(256)
     }
 }

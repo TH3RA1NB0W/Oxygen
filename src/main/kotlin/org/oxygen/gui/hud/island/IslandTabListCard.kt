@@ -382,8 +382,10 @@ class IslandTabListCard : IslandCard(5) {
     }
 
     private companion object {
-        private const val ROW_FONT = 11.5f
-        private const val HEADER_FONT = 11.5f
+        /** Epsilon TabListInstance: ROW_SCALE = 10.6 * UI_SCALE(0.7) = 7.42 em px. */
+        private val ROW_FONT = islandFont(7.42f)
+        /** Epsilon TabListInstance: HEADER_SCALE = 12.2 * UI_SCALE(0.7) = 8.54 em px. */
+        private val HEADER_FONT = islandFont(8.54f)
         private const val OUTER_PAD = 8f
         private const val CONTAINER_RADIUS = 15f
         private const val INNER_RADIUS = 8f

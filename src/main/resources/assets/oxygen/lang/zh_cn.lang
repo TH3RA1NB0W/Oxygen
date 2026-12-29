@@ -147,6 +147,7 @@ clickgui.module.Animation.desc=修改挥剑与物品动画
 clickgui.module.BetterChat.desc=自定义聊天字体、合并、动画与圆角背景
 clickgui.module.BlockOverlay.desc=方块选中框样式与颜色
 clickgui.module.ChestESP.desc=容器透视与距离提示
+clickgui.module.CustomWeather.desc=调用原版雨 / 雪 / 水花 / 雷电视觉效果，不产生积雪、雷击伤害或雨水反应
 clickgui.module.ESP.desc=实体透视与颜色样式
 clickgui.module.Fullbright.desc=移除世界光照限制
 clickgui.module.ItemPhysic.desc=物品物理与掉落动画

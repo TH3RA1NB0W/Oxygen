@@ -9,11 +9,8 @@ import net.minecraft.client.shader.Framebuffer
 import net.minecraft.entity.Entity
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
-import org.lwjgl.opengl.GL12
-import org.lwjgl.opengl.GL13
-import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
-import org.lwjgl.opengl.GL30
+import org.oxygen.graphics.core.GlState
 import org.oxygen.graphics.shaders.GlowShader
 import java.nio.FloatBuffer
 
@@ -56,19 +53,16 @@ object GlowEspRenderer {
         val h = mc.displayHeight
         if (w <= 0 || h <= 0) return false
 
-        val state = SavedState.capture()
+        val state = GlState.capture()
         try {
             if (!ensureReady(w, h)) {
                 return false
             }
 
             captureMask(entities, partialTicks, w, h)
-
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, state.framebuffer)
-            GL11.glViewport(
-                state.viewport[0], state.viewport[1],
-                state.viewport[2], state.viewport[3]
-            )
+            // Restore the caller's framebuffer/viewport (plus whatever captureMask touched) before
+            // compositing into the original target; finally restores it once more.
+            state.restore()
 
             val scaledW = ScaledResolution(mc).scaledWidth.coerceAtLeast(1)
             val scale = w.toFloat() / scaledW.toFloat()
@@ -97,19 +91,14 @@ object GlowEspRenderer {
         val h = mc.displayHeight
         if (w <= 0 || h <= 0) return false
 
-        val state = SavedState.capture()
+        val state = GlState.capture()
         try {
             if (!ensureReady(w, h)) {
                 return false
             }
 
             captureMaskSources(sources, w, h)
-
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, state.framebuffer)
-            GL11.glViewport(
-                state.viewport[0], state.viewport[1],
-                state.viewport[2], state.viewport[3]
-            )
+            state.restore()
 
             val scaledW = ScaledResolution(mc).scaledWidth.coerceAtLeast(1)
             val scale = w.toFloat() / scaledW.toFloat()
@@ -127,7 +116,7 @@ object GlowEspRenderer {
 
     private fun captureMaskSources(sources: List<MaskSource>, w: Int, h: Int) {
         val fb = mask!!
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fb.framebufferObject)
+        OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, fb.framebufferObject)
         GL11.glViewport(0, 0, w, h)
         GL11.glDisable(GL11.GL_SCISSOR_TEST)
         GlStateManager.colorMask(true, true, true, true)
@@ -167,23 +156,25 @@ object GlowEspRenderer {
             source.body.run()
             return
         }
-        val prevMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE)
+        val prevMode = getInt(GL11.GL_MATRIX_MODE)
         try {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPushMatrix()
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.pushMatrix()
+            GlStateManager.loadIdentity()
             proj.position(0)
-            GL11.glLoadMatrix(proj)
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPushMatrix()
+            GlStateManager.multMatrix(proj)
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.pushMatrix()
+            GlStateManager.loadIdentity()
             mv.position(0)
-            GL11.glLoadMatrix(mv)
+            GlStateManager.multMatrix(mv)
             source.body.run()
         } finally {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(prevMode)
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(prevMode)
         }
     }
 
@@ -194,7 +185,7 @@ object GlowEspRenderer {
         val prevColor = OutlineRenderer.activeColor
         val prevShadow = rm.isRenderShadow
 
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fb.framebufferObject)
+        OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, fb.framebufferObject)
         GL11.glViewport(0, 0, w, h)
         GL11.glDisable(GL11.GL_SCISSOR_TEST)
         GlStateManager.colorMask(true, true, true, true)
@@ -254,18 +245,16 @@ object GlowEspRenderer {
     }
 
     private fun composite(rgb: Int, radiusPx: Float, opacity: Float, w: Int, h: Int) {
-        val projBuf = BufferUtils.createFloatBuffer(16)
-        val mvBuf = BufferUtils.createFloatBuffer(16)
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projBuf)
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mvBuf)
         val prevProgram = getInt(GL20.GL_CURRENT_PROGRAM)
+        GlStateManager.matrixMode(GL11.GL_PROJECTION)
+        GlStateManager.pushMatrix()
+        GlStateManager.loadIdentity()
+        GlStateManager.ortho(0.0, 1.0, 1.0, 0.0, -1.0, 1.0)
+        GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+        GlStateManager.pushMatrix()
+        GlStateManager.loadIdentity()
         try {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glLoadIdentity()
-            GL11.glOrtho(0.0, 1.0, 1.0, 0.0, -1.0, 1.0)
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glLoadIdentity()
-
+            GL11.glDisable(GL11.GL_SCISSOR_TEST)
             GlStateManager.disableDepth()
             GlStateManager.depthMask(false)
             GlStateManager.disableLighting()
@@ -283,22 +272,22 @@ object GlowEspRenderer {
             GlowShader.use(w, h, radiusPx, opacity, rgb) ?: return
             GlStateManager.bindTexture(mask!!.framebufferTexture)
 
-            GL11.glBegin(GL11.GL_QUADS)
-            GL11.glTexCoord2f(0f, 0f); GL11.glVertex2f(0f, 0f)
-            GL11.glTexCoord2f(1f, 0f); GL11.glVertex2f(1f, 0f)
-            GL11.glTexCoord2f(1f, 1f); GL11.glVertex2f(1f, 1f)
-            GL11.glTexCoord2f(0f, 1f); GL11.glVertex2f(0f, 1f)
-            GL11.glEnd()
+            // Fullscreen quad through fixed-function client arrays (glow/overlay.vsh consumes
+            // gl_Vertex / gl_ModelViewProjectionMatrix); no immediate-mode glBegin.
+            quadVerts.position(0)
+            GL11.glEnableClientState(GL11.GL_VERTEX_ARRAY)
+            GL11.glVertexPointer(2, 0, quadVerts)
+            GL11.glDrawArrays(GL11.GL_TRIANGLE_FAN, 0, 4)
+            GL11.glDisableClientState(GL11.GL_VERTEX_ARRAY)
 
             GlStateManager.bindTexture(0)
         } finally {
             GL20.glUseProgram(prevProgram)
-            projBuf.clear()
-            mvBuf.clear()
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glLoadMatrix(projBuf)
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glLoadMatrix(mvBuf)
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
         }
     }
 
@@ -350,133 +339,20 @@ object GlowEspRenderer {
         maskChecked = false
     }
 
-    private class SavedState {
-        var framebuffer = 0
-        val viewport = IntArray(4)
-        var activeTexture = 0
-        var scissor = false
-        var program = 0
+    private val intScratch = BufferUtils.createIntBuffer(16)
 
-        var texEnabledDefault = false
-        var texEnabledLightmap = false
-        var texBindingDefault = 0
-        var texBindingLightmap = 0
-
-        var blend = false
-        var blendSrcRgb = 0
-        var blendDstRgb = 0
-        var blendSrcAlpha = 0
-        var blendDstAlpha = 0
-        var depth = false
-        var depthMask = true
-        var alpha = false
-        var lighting = false
-        var colorMaterial = false
-        var cull = false
-        var rescaleNormal = false
-        var normalize = false
-        var fog = false
-        var shadeModel = 0
-        val colorMask = BooleanArray(4)
-        val clearColor = FloatArray(4)
-        val color = FloatArray(4)
-
-        fun restore() {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer)
-            GL11.glViewport(viewport[0], viewport[1], viewport[2], viewport[3])
-            if (scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST) else GL11.glDisable(GL11.GL_SCISSOR_TEST)
-            GL20.glUseProgram(program)
-
-            GlStateManager.color(color[0], color[1], color[2], color[3])
-            GlStateManager.clearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3])
-            GlStateManager.shadeModel(shadeModel)
-
-            GlStateManager.tryBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha)
-            if (blend) GlStateManager.enableBlend() else GlStateManager.disableBlend()
-            if (depth) GlStateManager.enableDepth() else GlStateManager.disableDepth()
-            GlStateManager.depthMask(depthMask)
-            if (alpha) GlStateManager.enableAlpha() else GlStateManager.disableAlpha()
-            if (lighting) GlStateManager.enableLighting() else GlStateManager.disableLighting()
-            if (colorMaterial) GlStateManager.enableColorMaterial() else GlStateManager.disableColorMaterial()
-            if (cull) GlStateManager.enableCull() else GlStateManager.disableCull()
-            if (rescaleNormal) GlStateManager.enableRescaleNormal() else GlStateManager.disableRescaleNormal()
-            if (normalize) GlStateManager.enableNormalize() else GlStateManager.disableNormalize()
-            if (fog) GlStateManager.enableFog() else GlStateManager.disableFog()
-            GlStateManager.colorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3])
-
-            restoreTextureUnit(OpenGlHelper.defaultTexUnit, texEnabledDefault, texBindingDefault)
-            restoreTextureUnit(OpenGlHelper.lightmapTexUnit, texEnabledLightmap, texBindingLightmap)
-            activateUnit(activeTexture)
-        }
-
-        companion object {
-            fun capture(): SavedState {
-                val s = SavedState()
-                s.framebuffer = getInt(GL30.GL_FRAMEBUFFER_BINDING)
-                val ibuf = BufferUtils.createIntBuffer(16)
-                GL11.glGetInteger(GL11.GL_VIEWPORT, ibuf)
-                for (i in 0..3) s.viewport[i] = ibuf.get(i)
-                s.activeTexture = getInt(GL13.GL_ACTIVE_TEXTURE)
-                s.scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
-                s.program = getInt(GL20.GL_CURRENT_PROGRAM)
-
-                activateUnit(OpenGlHelper.defaultTexUnit)
-                s.texEnabledDefault = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-                s.texBindingDefault = getInt(GL11.GL_TEXTURE_BINDING_2D)
-                activateUnit(OpenGlHelper.lightmapTexUnit)
-                s.texEnabledLightmap = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-                s.texBindingLightmap = getInt(GL11.GL_TEXTURE_BINDING_2D)
-                activateUnit(s.activeTexture)
-
-                s.blend = GL11.glIsEnabled(GL11.GL_BLEND)
-                s.depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST)
-                s.alpha = GL11.glIsEnabled(GL11.GL_ALPHA_TEST)
-                s.lighting = GL11.glIsEnabled(GL11.GL_LIGHTING)
-                s.colorMaterial = GL11.glIsEnabled(GL11.GL_COLOR_MATERIAL)
-                s.cull = GL11.glIsEnabled(GL11.GL_CULL_FACE)
-                s.rescaleNormal = GL11.glIsEnabled(GL12.GL_RESCALE_NORMAL)
-                s.normalize = GL11.glIsEnabled(GL11.GL_NORMALIZE)
-                s.fog = GL11.glIsEnabled(GL11.GL_FOG)
-                s.depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK)
-
-                s.blendSrcRgb = getInt(GL14.GL_BLEND_SRC_RGB)
-                s.blendDstRgb = getInt(GL14.GL_BLEND_DST_RGB)
-                s.blendSrcAlpha = getInt(GL14.GL_BLEND_SRC_ALPHA)
-                s.blendDstAlpha = getInt(GL14.GL_BLEND_DST_ALPHA)
-
-                val ibuf2 = BufferUtils.createIntBuffer(16)
-                GL11.glGetInteger(GL11.GL_COLOR_WRITEMASK, ibuf2)
-                for (i in 0..3) s.colorMask[i] = ibuf2.get(i) != 0
-
-                s.shadeModel = getInt(GL11.GL_SHADE_MODEL)
-                val fbuf = BufferUtils.createFloatBuffer(16)
-                GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, fbuf)
-                for (i in 0..3) s.clearColor[i] = fbuf.get(i)
-                fbuf.clear()
-                GL11.glGetFloat(GL11.GL_CURRENT_COLOR, fbuf)
-                for (i in 0..3) s.color[i] = fbuf.get(i)
-
-                return s
-            }
-        }
+    /** Fullscreen unit quad (triangle-fan order) for the composite pass; allocated once. */
+    private val quadVerts: FloatBuffer = BufferUtils.createFloatBuffer(8).apply {
+        put(0f); put(0f)
+        put(1f); put(0f)
+        put(1f); put(1f)
+        put(0f); put(1f)
+        flip()
     }
 
     private fun getInt(name: Int): Int {
-        val buf = BufferUtils.createIntBuffer(16)
-        GL11.glGetInteger(name, buf)
-        return buf.get(0)
-    }
-
-    private fun activateUnit(unit: Int) {
-        GL13.glActiveTexture(unit)
-        GlStateManager.setActiveTexture(unit)
-    }
-
-    private fun restoreTextureUnit(unit: Int, enabled: Boolean, binding: Int) {
-        activateUnit(unit)
-        if (enabled) GlStateManager.enableTexture2D() else GlStateManager.disableTexture2D()
-        GlStateManager.bindTexture(0)
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, binding)
-        GlStateManager.bindTexture(binding)
+        intScratch.clear()
+        GL11.glGetInteger(name, intScratch)
+        return intScratch.get(0)
     }
 }

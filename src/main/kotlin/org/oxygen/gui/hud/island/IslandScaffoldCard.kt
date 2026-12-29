@@ -113,7 +113,8 @@ class IslandScaffoldCard : IslandCard(4) {
         private const val GAP = 8f
         private const val RING_SIZE = 30f
         private const val RING_STROKE = 2.6f
-        private const val COUNT_FONT = 12f
+        /** Epsilon ScaffoldBlocksInstance.TEXT_SCALE = 8.5 em px. */
+        private val COUNT_FONT = islandFont(8.5f)
         private const val ARC_STEPS = 64
         private const val SPIN_DEGREES_PER_SECOND = 240f
     }

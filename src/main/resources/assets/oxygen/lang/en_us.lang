@@ -147,6 +147,7 @@ clickgui.module.Animation.desc=Custom swing and item animations
 clickgui.module.BetterChat.desc=Custom chat font, merging, animation and rounded background
 clickgui.module.BlockOverlay.desc=Block selection outline style and color
 clickgui.module.ChestESP.desc=Container ESP with distance hints
+clickgui.module.CustomWeather.desc=Uses vanilla rain / snow / splash / lightning visuals with no snow buildup, lightning damage or rain reactions
 clickgui.module.ESP.desc=Entity ESP with color styles
 clickgui.module.Fullbright.desc=Removes world lighting limits
 clickgui.module.ItemPhysic.desc=Item physics and drop animations

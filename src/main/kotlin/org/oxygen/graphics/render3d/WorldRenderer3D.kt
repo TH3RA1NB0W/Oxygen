@@ -341,11 +341,13 @@ object WorldRenderer3D {
 
     private fun applyCameraMatrices() {
         GlStateManager.matrixMode(GL11.GL_PROJECTION)
+        GlStateManager.loadIdentity()
         projBuf.rewind()
-        GL11.glLoadMatrix(projBuf)
+        GlStateManager.multMatrix(projBuf)
         GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+        GlStateManager.loadIdentity()
         mvBuf.rewind()
-        GL11.glLoadMatrix(mvBuf)
+        GlStateManager.multMatrix(mvBuf)
         GL11.glViewport(vpBuf.get(0), vpBuf.get(1), vpBuf.get(2), vpBuf.get(3))
     }
 
@@ -435,42 +437,46 @@ object WorldRenderer3D {
     private inline fun withCameraMatrices(block: () -> Unit) {
         val prevMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE)
         try {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPushMatrix()
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.pushMatrix()
+            GlStateManager.loadIdentity()
             projBuf.position(0)
-            GL11.glLoadMatrix(projBuf)
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPushMatrix()
+            GlStateManager.multMatrix(projBuf)
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.pushMatrix()
+            GlStateManager.loadIdentity()
             mvBuf.position(0)
-            GL11.glLoadMatrix(mvBuf)
+            GlStateManager.multMatrix(mvBuf)
             block()
         } finally {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(prevMode)
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(prevMode)
         }
     }
 
     private fun drawModelOutline(op: PendingModelOutline) {
         val prevMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE)
         try {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPushMatrix()
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.pushMatrix()
+            GlStateManager.loadIdentity()
             op.projection.position(0)
-            GL11.glLoadMatrix(op.projection)
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPushMatrix()
+            GlStateManager.multMatrix(op.projection)
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.pushMatrix()
+            GlStateManager.loadIdentity()
             op.modelView.position(0)
-            GL11.glLoadMatrix(op.modelView)
+            GlStateManager.multMatrix(op.modelView)
             OutlineRenderer.outline(op.color, op.lineWidth, op.keepTexture, op.body)
         } finally {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(prevMode)
+            GlStateManager.matrixMode(GL11.GL_PROJECTION)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW)
+            GlStateManager.popMatrix()
+            GlStateManager.matrixMode(prevMode)
         }
     }
 

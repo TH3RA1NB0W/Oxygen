@@ -39,6 +39,18 @@ class PackedGlyph(
     val localMaxY: Float
 )
 
+/**
+ * R8 覆盖度位图（SLUG 兜底）：当 SLUG 打包失败或数据纹理容量耗尽时，用 CPU 栅格化的
+ * 8-bit 覆盖度图集采样绘制。布局语义与 SLUG 相同：局部 [0,1] 经 [local] 映射到 em。
+ * [coverage] 行序为自上而下，每字节 0..255。
+ */
+class RasterGlyph(
+    val width: Int,
+    val height: Int,
+    val coverage: ByteArray,
+    val local: GlyphLocalTransform
+)
+
 class GlyphData(
     val glyphKey: Int,
     /** 逻辑 advance，em 分数。 */
@@ -46,7 +58,9 @@ class GlyphData(
     val local: GlyphLocalTransform,
     /** null 且 unsupportedReason 为 null 表示空白字形（如空格），无需绘制。 */
     val packed: PackedGlyph?,
-    val unsupportedReason: String? = null
+    val unsupportedReason: String? = null,
+    /** SLUG 不可用时的 R8 覆盖度回退位图（[packed] 为 null 时使用）。 */
+    val raster: RasterGlyph? = null
 ) {
     val isBlank: Boolean get() = packed == null && unsupportedReason == null
     val isUnsupported: Boolean get() = unsupportedReason != null

@@ -1,6 +1,7 @@
 package org.oxygen.graphics.text.core
 
 import org.oxygen.graphics.text.shaping.ShapingProvider
+import org.oxygen.graphics.text.slug.GlyphRasterAtlas
 import org.oxygen.graphics.text.slug.SlugPacker
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -26,6 +27,11 @@ class GlyphStore(
 
     @Volatile
     private var epoch = 0
+
+    /** 每次填充/替换字形数据自增；上层布局缓存据此失效。 */
+    @Volatile
+    var revision: Long = 0L
+        private set
 
     /** 取字形数据；未命中时异步入队并返回占位字形，空白/控制字符返回 null。 */
     fun get(codePoint: Int): GlyphData? {
@@ -64,15 +70,22 @@ class GlyphStore(
             val shaped = provider.shape(faceId, text, 0)
             val advance = if (shaped.glyphs.isNotEmpty()) shaped.glyphs[0].xAdvance else shaped.advance
             val outline = provider.outline(faceId, glyphKey)
-            val data = SlugPacker.pack(glyphKey, advance, outline.curves)
+            var data = SlugPacker.pack(glyphKey, advance, outline.curves)
+            if (data.packed == null && !data.isBlank) {
+                // SLUG 打包失败（曲线数超限/过于复杂）：栅格化为 R8 覆盖度位图作为回退
+                val raster = GlyphRasterAtlas.rasterize(outline.curves)
+                if (raster != null) {
+                    data = GlyphData(glyphKey, advance, raster.local, null, data.unsupportedReason, raster)
+                }
+            }
             if (epoch != jobEpoch) {
                 return
             }
-            if (data.packed == null) {
+            if (data.packed == null && data.raster == null) {
                 if (data.isBlank) {
                     byCodePoint[codePoint] = data
                 } else {
-                    // 超限/无法打包的字形显示占位“口”，不再回退 Legacy 位图
+                    // 回退栅格化也失败：显示占位“口”
                     missing.add(codePoint)
                     System.err.println("[OxygenFont] 字形打包失败 U+" + Integer.toHexString(codePoint) + ": " + data.unsupportedReason)
                 }
@@ -80,6 +93,7 @@ class GlyphStore(
             }
             byCodePoint[codePoint] = data
             byGlyphKey[glyphKey] = data
+            revision++
         } catch (t: Throwable) {
             missing.add(codePoint)
             System.err.println("[OxygenFont] 字形构建失败 U+" + Integer.toHexString(codePoint) + ": " + t.message)
@@ -108,6 +122,7 @@ class GlyphStore(
 
     fun clear() {
         epoch++
+        revision++
         byCodePoint.clear()
         byGlyphKey.clear()
         pending.clear()

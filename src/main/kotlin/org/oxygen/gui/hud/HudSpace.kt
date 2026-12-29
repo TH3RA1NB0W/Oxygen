@@ -46,12 +46,15 @@ class HudSpace(sr: ScaledResolution) {
         color: Int,
         centered: Boolean = false,
         shadow: Boolean = false,
-        font: String = ""
+        font: String = "",
+        glowRadius: Float = 0f,
+        glowPasses: Int = 1
     ) {
         if (text.isEmpty()) return
         canvas.text(
             vx(xLogical), textCenterY(topLogical, logicalFontPx), text,
-            baseSize(logicalFontPx), color, centered = centered, font = font, shadow = shadow
+            baseSize(logicalFontPx), color, centered = centered, font = font, shadow = shadow,
+            glowRadius = if (glowRadius > 0f) glowRadius / scale else 0f, glowPasses = glowPasses
         )
     }
 }

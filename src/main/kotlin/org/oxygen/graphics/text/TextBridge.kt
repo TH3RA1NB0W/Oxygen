@@ -67,7 +67,11 @@ object TextBridge {
         originX: Float,
         originY: Float,
         fontName: String = "",
-        shadow: Boolean = false
+        shadow: Boolean = false,
+        /** 外发光半径，单位与 Canvas2D 一致（虚拟画布单位）；0 为关闭。 */
+        glowRadius: Float = 0f,
+        /** 外发光叠画次数 1..5。 */
+        glowPasses: Int = 1
     ) {
         if (text.isEmpty() || canvasScale <= 0f) return
         val font = fontForSize(actualSize(baseSize, canvasScale), fontName) ?: return
@@ -85,6 +89,9 @@ object TextBridge {
         GlStateManager.scale(1f / canvasScale, 1f / canvasScale, 1f)
         GlStateManager.translate(-originX, -originY, 0f)
         try {
+            if (glowRadius > 0f && nativeTracking == 0f) {
+                font.drawStringGlow(text, drawX, drawY, color, glowRadius * canvasScale, glowPasses)
+            }
             if (nativeTracking == 0f) {
                 if (shadow) font.drawStringWithShadow(text, drawX, drawY, color)
                 else font.drawString(text, drawX, drawY, color)

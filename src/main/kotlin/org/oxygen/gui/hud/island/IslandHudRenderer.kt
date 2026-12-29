@@ -21,7 +21,7 @@ import kotlin.math.min
  */
 class IslandHudRenderer(private val hud: IslandHudElement) {
 
-    private data class WmPart(val text: String, val color: Int, val width: Float)
+    private data class WmPart(val text: String, val color: Int, val width: Float, val glow: Boolean = false)
 
     private val canvas = Canvas2D()
 
@@ -201,10 +201,12 @@ class IslandHudRenderer(private val hud: IslandHudElement) {
         }
         val fps = Minecraft.getDebugFPS()
 
-        fun part(text: String, color: Int) = WmPart(text, color, space.textWidth(text, WM_FONT))
+        fun part(text: String, color: Int, glow: Boolean = false) =
+            WmPart(text, color, space.textWidth(text, WM_FONT), glow)
 
         val groups = ArrayList<List<WmPart>>(4)
-        groups.add(listOf(part("Oxygen", IslandPalette.ACCENT)))
+        // Brand wordmark: pure white with a white outer glow (drawn by drawGlowText).
+        groups.add(listOf(part("Oxygen", 0xFFFFFFFF.toInt(), glow = true)))
         groups.add(listOf(part(playerName, IslandPalette.TEXT_PRIMARY)))
         groups.add(listOf(part(pingText, pingColor), part(" to $server", IslandPalette.TEXT_PRIMARY)))
         groups.add(listOf(part("$fps fps", IslandPalette.TEXT_PRIMARY)))
@@ -228,7 +230,14 @@ class IslandHudRenderer(private val hud: IslandHudElement) {
 
         for (i in groups.indices) {
             for (part in groups[i]) {
-                draw.text(WM_FONT, part.text, cursorX, textTop, islandAlpha(part.color, alpha))
+                if (part.glow) {
+                    draw.text(
+                        WM_FONT, part.text, cursorX, textTop, islandAlpha(part.color, alpha),
+                        glowRadius = WM_GLOW_RADIUS, glowPasses = WM_GLOW_PASSES
+                    )
+                } else {
+                    draw.text(WM_FONT, part.text, cursorX, textTop, islandAlpha(part.color, alpha))
+                }
                 cursorX += part.width
             }
             if (i + 1 < groups.size) {
@@ -247,8 +256,12 @@ class IslandHudRenderer(private val hud: IslandHudElement) {
         private const val WM_HEIGHT = 29f
         private const val WM_PAD_L = 11f
         private const val WM_PAD_R = 13f
-        private const val WM_FONT = 13f
+        /** Epsilon LandRenderer.TEXT_SCALE = 9.2 em px. */
+        private val WM_FONT = islandFont(9.2f)
         private const val WM_DOT_SIZE = 2.5f
         private const val WM_DOT_GAP = 6f
+        // Brand outer glow: SLUG blur-pass radius (logical px) and stacked passes, Epsilon BlurText style.
+        private const val WM_GLOW_RADIUS = 2.6f
+        private const val WM_GLOW_PASSES = 2
     }
 }

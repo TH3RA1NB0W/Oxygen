@@ -107,6 +107,7 @@ object SlugRenderer {
             textures.dispose()
             cache.dispose()
         }
+        GlyphRasterAtlas.dispose()
     }
 
     fun statsLine(): String =
@@ -152,8 +153,82 @@ object SlugRenderer {
         return header
     }
 
-    /** 提交一批字形顶点（顶点格式每顶点 14 float，见 SlugTextPainter）。 */
-    fun drawBatch(vertices: FloatArray, vertexCount: Int, view: SlugView) {
+    // ---- text-run batching ----
+    // Renderer2D brackets every contiguous run of Text commands with [beginBatch]/[endBatch] so all
+    // glyphs of the run (any font / size / colour) upload and draw in one drawBatch instead of one
+    // per string. Render thread only; a glowing draw has its own uniform so it splits the run.
+
+    private var batching = false
+    private var batchView: SlugView? = null
+    private var batchGlowPx = 0f
+    private var batchVertexCount = 0
+    private var batchData = FloatArray(0)
+
+    fun isBatching(): Boolean = batching
+
+    fun beginBatch() {
+        batching = true
+        batchGlowPx = 0f
+        batchVertexCount = 0
+        batchView = null
+    }
+
+    /** Drops any accumulated batch (used when an exception aborts a text run). */
+    fun cancelBatch() {
+        batching = false
+        batchVertexCount = 0
+        batchView = null
+    }
+
+    /**
+     * Submits one glyph batch (vertices of 14 floats). Outside a batch this forwards straight to
+     * [drawBatch]; inside a batch the vertices are appended to the shared run buffer and uploaded
+     * once by [endBatch]. [view] may be null while batching because the run captured its own view.
+     */
+    fun submit(vertices: FloatArray, vertexCount: Int, view: SlugView?, glowRadiusLogical: Float) {
+        if (vertexCount <= 0) return
+        if (!batching) {
+            val v = view ?: return
+            drawBatch(vertices, vertexCount, v, glowLogicalToDevice(glowRadiusLogical, v))
+            return
+        }
+        val bv = batchView ?: captureView().also { batchView = it }
+        val glowPx = glowLogicalToDevice(glowRadiusLogical, bv)
+        if (batchVertexCount > 0 && glowPx != batchGlowPx) {
+            flushTextBatch()
+        }
+        batchGlowPx = glowPx
+        val need = (batchVertexCount + vertexCount) * FLOATS_PER_VERTEX
+        if (batchData.size < need) {
+            batchData = batchData.copyOf(maxOf(need, maxOf(batchData.size * 2, 1024 * FLOATS_PER_VERTEX)))
+        }
+        System.arraycopy(vertices, 0, batchData, batchVertexCount * FLOATS_PER_VERTEX, vertexCount * FLOATS_PER_VERTEX)
+        batchVertexCount += vertexCount
+    }
+
+    /** Flushes pending run glyphs to the screen; also brackets immediate decoration draws. */
+    fun flushTextBatch() {
+        if (batchVertexCount <= 0) return
+        val count = batchVertexCount
+        val v = batchView
+        batchVertexCount = 0
+        if (v != null) {
+            drawBatch(batchData, count, v, batchGlowPx)
+        }
+    }
+
+    fun endBatch() {
+        if (!batching) return
+        flushTextBatch()
+        batching = false
+        batchView = null
+    }
+
+    private fun glowLogicalToDevice(glowRadiusLogical: Float, view: SlugView): Float =
+        if (glowRadiusLogical > 0f) glowRadiusLogical * (view.pxPerGuiX + view.pxPerGuiY) * 0.5f else 0f
+
+    /** 提交一批字形顶点（顶点格式每顶点 14 float，见 SlugTextPainter）。[glowRadiusPx] 为外发光模糊半径（设备像素，0 为普通文本）。 */
+    fun drawBatch(vertices: FloatArray, vertexCount: Int, view: SlugView, glowRadiusPx: Float = 0f) {
         if (!available() || vertexCount <= 0) {
             return
         }
@@ -183,6 +258,9 @@ object SlugRenderer {
             GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
 
             sh.use()
+            sh.uniform1f("uGlowRadius", glowRadiusPx)
+            // 回退 R8 图集有新字形时先上传（内部保存/恢复 activeTexture）。
+            GlyphRasterAtlas.flushIfDirty()
 
             GL13.glActiveTexture(GL13.GL_TEXTURE1)
             textures.bindBands()
@@ -195,11 +273,12 @@ object SlugRenderer {
             sh.uniform2f("uCurveTexSize", SlugTextures.DATA_WIDTH.toFloat(), textures.curveTexHeight.toFloat())
 
             GL13.glActiveTexture(GL13.GL_TEXTURE2)
-            if (cache.textureId > 0) {
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, cache.textureId)
+            val rasterAtlas = GlyphRasterAtlas.textureId
+            if (rasterAtlas > 0) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, rasterAtlas)
             }
             sh.uniform1i("uAtlas", 2)
-            sh.uniform2f("uAtlasSize", SlugCacheAtlas.SIZE.toFloat(), SlugCacheAtlas.SIZE.toFloat())
+            sh.uniform2f("uAtlasSize", GlyphRasterAtlas.atlasSize.toFloat(), GlyphRasterAtlas.atlasSize.toFloat())
 
             mvpUploadBuf.clear()
             mvpUploadBuf.put(view.mvp).flip()
@@ -289,30 +368,33 @@ object SlugRenderer {
         val vw = viewportBuf.get(2).toFloat()
         val vh = viewportBuf.get(3).toFloat()
 
-        fun project(x: Float, y: Float): FloatArray {
-            val cx = mvp[0] * x + mvp[4] * y + mvp[12]
-            val cy = mvp[1] * x + mvp[5] * y + mvp[13]
-            val cw0 = mvp[3] * x + mvp[7] * y + mvp[15]
-            val cw = if (kotlin.math.abs(cw0) < 1e-6f) 1f else cw0
-            val nx = cx / cw
-            val ny = cy / cw
-            val sx = vx + (nx * 0.5f + 0.5f) * vw
-            val sy = vy + (1f - (ny * 0.5f + 0.5f)) * vh
-            return floatArrayOf(sx, sy)
-        }
+        // Project (0,0), (1,0), (0,1) inline; no per-call temporary arrays.
+        val cw00 = mvp[15]
+        val w00 = if (kotlin.math.abs(cw00) < 1e-6f) 1f else cw00
+        val p0x = vx + (mvp[12] / w00 * 0.5f + 0.5f) * vw
+        val p0y = vy + (1f - (mvp[13] / w00 * 0.5f + 0.5f)) * vh
 
-        val p0 = project(0f, 0f)
-        val px1 = project(1f, 0f)
-        val py1 = project(0f, 1f)
-        val dx = floatArrayOf(px1[0] - p0[0], px1[1] - p0[1])
-        val dy = floatArrayOf(py1[0] - p0[0], py1[1] - p0[1])
-        val lenX = kotlin.math.sqrt(dx[0] * dx[0] + dx[1] * dx[1])
-        val lenY = kotlin.math.sqrt(dy[0] * dy[0] + dy[1] * dy[1])
+        val cw10 = mvp[3] + mvp[15]
+        val w10 = if (kotlin.math.abs(cw10) < 1e-6f) 1f else cw10
+        val p1x = vx + ((mvp[0] + mvp[12]) / w10 * 0.5f + 0.5f) * vw
+        val p1y = vy + (1f - ((mvp[1] + mvp[13]) / w10 * 0.5f + 0.5f)) * vh
+
+        val cw01 = mvp[7] + mvp[15]
+        val w01 = if (kotlin.math.abs(cw01) < 1e-6f) 1f else cw01
+        val qx = vx + ((mvp[4] + mvp[12]) / w01 * 0.5f + 0.5f) * vw
+        val qy = vy + (1f - ((mvp[5] + mvp[13]) / w01 * 0.5f + 0.5f)) * vh
+
+        val dxX = p1x - p0x
+        val dxY = p1y - p0y
+        val dyX = qx - p0x
+        val dyY = qy - p0y
+        val lenX = kotlin.math.sqrt(dxX * dxX + dxY * dxY)
+        val lenY = kotlin.math.sqrt(dyX * dyX + dyY * dyY)
         val scaleMax = kotlin.math.max(lenX, lenY).coerceAtLeast(1e-4f)
-        val cacheSafe = dx[0] > 0f && dy[1] > 0f &&
-            kotlin.math.abs(dx[1]) <= 0.01f * lenX &&
-            kotlin.math.abs(dy[0]) <= 0.01f * lenY &&
+        val cacheSafe = dxX > 0f && dyY > 0f &&
+            kotlin.math.abs(dxY) <= 0.01f * lenX &&
+            kotlin.math.abs(dyX) <= 0.01f * lenY &&
             kotlin.math.abs(lenX - lenY) <= 0.02f * scaleMax
-        return SlugView(mvp, dx[0], dy[1], cacheSafe, vw, vh)
+        return SlugView(mvp, dxX, dyY, cacheSafe, vw, vh)
     }
 }

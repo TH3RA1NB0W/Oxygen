@@ -5,8 +5,10 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.client.renderer.OpenGlHelper
 import net.minecraft.entity.Entity
-import org.lwjgl.opengl.EXTFramebufferObject
+import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
+import org.oxygen.graphics.core.GlState
+import java.util.ArrayDeque
 
 object OutlineRenderer {
 
@@ -20,13 +22,26 @@ object OutlineRenderer {
     @JvmField
     var activeColor: Int = -1
 
+    private const val GL_FRAMEBUFFER_BINDING = 36006
+    private const val GL_RENDERBUFFER_BINDING = 34937
+    private const val GL_STENCIL_ATTACHMENT = 36128
+    private const val GL_DEPTH24_STENCIL8 = 35056
+
+    private val stateStack = ArrayDeque<GlState>()
+    private val intBuf = BufferUtils.createIntBuffer(16)
+    private var stencilFramebuffer: Any? = null
+    private var stencilFboId = -1
+    private var stencilRenderbufferId = -1
+    private var stencilWidth = -1
+    private var stencilHeight = -1
+
     private val mc: Minecraft get() = Minecraft.getMinecraft()
 
     private var lineWidthMax = -1f
     private fun maxLineWidth(): Float {
         if (lineWidthMax < 0f) {
             lineWidthMax = try {
-                val buf = org.lwjgl.BufferUtils.createFloatBuffer(2)
+                val buf = BufferUtils.createFloatBuffer(2)
                 GL11.glGetFloat(GL11.GL_LINE_WIDTH_RANGE, buf)
                 buf.get(1).coerceIn(1f, 64f)
             } catch (_: Throwable) {
@@ -244,19 +259,26 @@ object OutlineRenderer {
     @JvmStatic
     @JvmOverloads
     fun begin(lineWidth: Float = DEFAULT_LINE_WIDTH) {
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS)
-        GL11.glDisable(GL11.GL_ALPHA_TEST)
-        GL11.glDisable(GL11.GL_TEXTURE_2D)
-        GL11.glDisable(GL11.GL_LIGHTING)
-        GL11.glEnable(GL11.GL_BLEND)
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
-        GL11.glLineWidth(lineWidth.coerceIn(1f, maxLineWidth()))
-        GL11.glEnable(GL11.GL_LINE_SMOOTH)
-        GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST)
-        GL11.glEnable(GL11.GL_STENCIL_TEST)
-        GL11.glClearStencil(0xF)
-        GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT)
-        syncStateCache()
+        // Snapshot via core.GlState (restores both GL and GlStateManager caches coherently); a stack
+        // supports nested passes instead of pushing OpenGL's fixed attrib stack behind GlStateManager.
+        stateStack.addLast(GlState.capture())
+        try {
+            GL11.glDisable(GL11.GL_ALPHA_TEST)
+            GL11.glDisable(GL11.GL_TEXTURE_2D)
+            GL11.glDisable(GL11.GL_LIGHTING)
+            GL11.glEnable(GL11.GL_BLEND)
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
+            GL11.glLineWidth(lineWidth.coerceIn(1f, maxLineWidth()))
+            GL11.glEnable(GL11.GL_LINE_SMOOTH)
+            GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST)
+            GL11.glEnable(GL11.GL_STENCIL_TEST)
+            GL11.glClearStencil(0xF)
+            GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT)
+            syncStateCache()
+        } catch (t: Throwable) {
+            end()
+            throw t
+        }
     }
 
     @JvmStatic
@@ -306,48 +328,99 @@ object OutlineRenderer {
 
     @JvmStatic
     fun end() {
-        GL11.glPolygonOffset(1.0f, 2000000f)
-        GL11.glDisable(GL11.GL_POLYGON_OFFSET_LINE)
-        GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL)
-        GL11.glDisable(GL11.GL_STENCIL_TEST)
-        GL11.glDisable(GL11.GL_LINE_SMOOTH)
-        GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_DONT_CARE)
-        GL11.glPopAttrib()
-        syncStateCache()
+        if (stateStack.isEmpty()) return
+        val state = stateStack.removeLast()
+        try {
+            state.restore()
+        } catch (_: Throwable) {
+        }
     }
 
     /**
-     * Attaches a combined 24/8 depth-stencil renderbuffer to Minecraft's main framebuffer once.
-     * The main framebuffer is bound explicitly and the previous binding restored, so the attachment
-     * can never land on another FBO (e.g. OptiFine's shadow FBO while tile entities render there).
+     * Ensures Minecraft's main framebuffer has a combined 24/8 depth-stencil renderbuffer attached to
+     * both DEPTH and STENCIL attachments, in place (never recreates the color attachment mid-frame).
+     * The new renderbuffer ID is stored back into Framebuffer.depthBuffer so vanilla FBO delete/resize
+     * cleans it up instead of leaking it; the attachment cache keys on the Framebuffer instance and
+     * renderbuffer ID so vanilla/OptiFine FBO recreation triggers re-attachment automatically.
+     * Previous FBO and renderbuffer bindings are restored on exit, so it can never touch another FBO
+     * (e.g. OptiFine's shadow FBO `sfb`).
      */
     private fun ensureStencilBuffer(): Boolean {
         val fbo = mc.framebuffer ?: return false
-        if (fbo.depthBuffer > -1) {
-            val prevBuf = org.lwjgl.BufferUtils.createIntBuffer(16)
-            prevBuf.clear()
-            GL11.glGetInteger(EXTFramebufferObject.GL_FRAMEBUFFER_BINDING_EXT, prevBuf)
-            val prevFbo = prevBuf.get(0)
-            val target = if (fbo.framebufferObject >= 0) fbo.framebufferObject else 0
-            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, target)
-            try {
-                EXTFramebufferObject.glDeleteRenderbuffersEXT(fbo.depthBuffer)
-                val stencilDepthId = EXTFramebufferObject.glGenRenderbuffersEXT()
-                EXTFramebufferObject.glBindRenderbufferEXT(36161, stencilDepthId)
-                EXTFramebufferObject.glRenderbufferStorageEXT(
-                    36161, 34041, mc.displayWidth, mc.displayHeight
-                )
-                EXTFramebufferObject.glFramebufferRenderbufferEXT(36160, 36128, 36161, stencilDepthId)
-                EXTFramebufferObject.glFramebufferRenderbufferEXT(36160, 36096, 36161, stencilDepthId)
-                fbo.depthBuffer = -1
-            } catch (t: Throwable) {
-                Oxygen.logger.error("[Outline] 模板缓冲初始化失败", t)
-                return false
-            } finally {
-                OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, prevFbo)
-            }
+        if (!OpenGlHelper.isFramebufferEnabled()) return false
+        val targetFbo = fbo.framebufferObject
+        if (targetFbo < 0) return false
+        if (stencilFramebuffer === fbo &&
+            stencilFboId == targetFbo &&
+            stencilRenderbufferId > -1 &&
+            stencilRenderbufferId == fbo.depthBuffer &&
+            stencilWidth == fbo.framebufferWidth &&
+            stencilHeight == fbo.framebufferHeight
+        ) {
+            return true
         }
-        return true
+
+        intBuf.clear()
+        GL11.glGetInteger(GL_FRAMEBUFFER_BINDING, intBuf)
+        val prevFbo = intBuf.get(0)
+        intBuf.clear()
+        GL11.glGetInteger(GL_RENDERBUFFER_BINDING, intBuf)
+        val prevRenderbuffer = intBuf.get(0)
+
+        val width = fbo.framebufferWidth
+        val height = fbo.framebufferHeight
+        val oldRenderbuffer = fbo.depthBuffer
+        var combined = -1
+        try {
+            combined = OpenGlHelper.glGenRenderbuffers()
+            OpenGlHelper.glBindRenderbuffer(OpenGlHelper.GL_RENDERBUFFER, combined)
+            OpenGlHelper.glRenderbufferStorage(
+                OpenGlHelper.GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height
+            )
+            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, targetFbo)
+            OpenGlHelper.glFramebufferRenderbuffer(
+                OpenGlHelper.GL_FRAMEBUFFER, OpenGlHelper.GL_DEPTH_ATTACHMENT,
+                OpenGlHelper.GL_RENDERBUFFER, combined
+            )
+            OpenGlHelper.glFramebufferRenderbuffer(
+                OpenGlHelper.GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+                OpenGlHelper.GL_RENDERBUFFER, combined
+            )
+            if (OpenGlHelper.glCheckFramebufferStatus(OpenGlHelper.GL_FRAMEBUFFER) !=
+                OpenGlHelper.GL_FRAMEBUFFER_COMPLETE
+            ) {
+                // Roll back depth attachment to the original renderbuffer and drop our failed one.
+                OpenGlHelper.glFramebufferRenderbuffer(
+                    OpenGlHelper.GL_FRAMEBUFFER, OpenGlHelper.GL_DEPTH_ATTACHMENT,
+                    OpenGlHelper.GL_RENDERBUFFER, oldRenderbuffer.coerceAtLeast(0)
+                )
+                OpenGlHelper.glFramebufferRenderbuffer(
+                    OpenGlHelper.GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+                    OpenGlHelper.GL_RENDERBUFFER, 0
+                )
+                OpenGlHelper.glDeleteRenderbuffers(combined)
+                combined = -1
+                return false
+            }
+            fbo.depthBuffer = combined
+            combined = -1 // ownership recorded on fbo.depthBuffer now
+            if (oldRenderbuffer > -1 && oldRenderbuffer != fbo.depthBuffer) {
+                OpenGlHelper.glDeleteRenderbuffers(oldRenderbuffer)
+            }
+            stencilFramebuffer = fbo
+            stencilFboId = targetFbo
+            stencilRenderbufferId = fbo.depthBuffer
+            stencilWidth = width
+            stencilHeight = height
+            return true
+        } catch (t: Throwable) {
+            Oxygen.logger.error("[Outline] 模板缓冲初始化失败", t)
+            if (combined > -1) runCatching { OpenGlHelper.glDeleteRenderbuffers(combined) }
+            return false
+        } finally {
+            OpenGlHelper.glBindRenderbuffer(OpenGlHelper.GL_RENDERBUFFER, prevRenderbuffer)
+            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, prevFbo)
+        }
     }
 
     private fun setColor(color: Int) {

@@ -5,6 +5,7 @@ uniform sampler2D uBands;
 uniform sampler2D uAtlas;
 uniform vec2 uCurveTexSize;
 uniform vec2 uBandTexSize;
+uniform float uGlowRadius; // device px, > 0 only for glow passes (mode 2)
 
 const int MAX_ITEMS = 256;
 const float DATA_WIDTH = 4096.0;
@@ -186,9 +187,37 @@ float analytic() {
     return coverageAt(p, vInfo.x, pixelsPerEm);
 }
 
+// Outer-glow pass (Epsilon-Edit BlurText analogue): 9x9 Gaussian sampling of the glyph coverage
+// around the fragment, then pow/scale so the halo falls off softly. uGlowRadius is in device px.
+float glowCoverage() {
+    vec2 p = vLocal;
+    vec2 ddx = dFdx(p);
+    vec2 ddy = dFdy(p);
+    vec2 emsPerPixel = max(fwidth(p), vec2(1e-8));
+    vec2 pixelsPerEm = vec2(1.0) / emsPerPixel;
+    float radius = max(uGlowRadius, 0.001);
+    float sigma = max(radius * 0.65, 0.5);
+    float sampleRadius = max(radius * 1.1, 1.0);
+    float total = 0.0;
+    float weightTotal = 0.0;
+    for (int y = -4; y <= 4; y++) {
+        for (int x = -4; x <= 4; x++) {
+            vec2 offset = ddx * (float(x) * sampleRadius * 0.25) + ddy * (float(y) * sampleRadius * 0.25);
+            float distanceSquared = float(x * x + y * y) * sampleRadius * sampleRadius * 0.0625;
+            float weight = exp(-distanceSquared / (2.0 * sigma * sigma));
+            total += coverageAt(p + offset, vInfo.x, pixelsPerEm) * weight;
+            weightTotal += weight;
+        }
+    }
+    float blurred = total / max(weightTotal, 0.0001);
+    return pow(clamp(blurred, 0.0, 1.0), 1.35) * 0.78;
+}
+
 void main() {
     float coverage;
-    if (vInfo.y > 0.5) {
+    if (vInfo.y > 1.5) {
+        coverage = glowCoverage();
+    } else if (vInfo.y > 0.5) {
         coverage = texture2D(uAtlas, vUv).r;
     } else {
         coverage = analytic();

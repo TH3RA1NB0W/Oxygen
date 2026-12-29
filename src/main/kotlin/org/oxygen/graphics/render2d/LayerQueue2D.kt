@@ -16,6 +16,8 @@ class LayerQueue2D {
     )
 
     private val entries = ArrayList<Entry>()
+    private val sorted = ArrayList<Entry>()
+    private val byLayer = Comparator<Entry> { a, b -> a.layer.compareTo(b.layer) }
     private var sequence = 0L
 
     var layer: Int = UiLayer.CONTENT
@@ -30,10 +32,36 @@ class LayerQueue2D {
         entries.add(Entry(layer, sequence++, scissor, command))
     }
 
-    /** Returns entries ordered by (layer, sequence) without mutating the queue. */
+    /**
+     * Returns entries ordered by (layer, sequence) without mutating the queue.
+     *
+     * Reuses an internal buffer (the returned list is only valid until the next call) and skips
+     * sorting when insertion order already satisfies the layer ordering (the common single-layer
+     * case). Kt's sort is stable and entries are appended in ascending sequence, so sorting by
+     * layer alone is equivalent to sorting by (layer, sequence).
+     */
     fun sortedEntries(): List<Entry> {
-        if (entries.size <= 1) return entries.toList()
-        return entries.sortedWith(compareBy<Entry> { it.layer }.thenBy { it.sequence })
+        val count = entries.size
+        if (count <= 1) {
+            // Copy into the sorted buffer: Canvas2D clears the queue right after this call.
+            sorted.clear()
+            sorted.addAll(entries)
+            return sorted
+        }
+        var ordered = true
+        var prevLayer = entries[0].layer
+        for (i in 1 until count) {
+            val layer = entries[i].layer
+            if (layer < prevLayer) {
+                ordered = false
+                break
+            }
+            prevLayer = layer
+        }
+        sorted.clear()
+        sorted.addAll(entries)
+        if (!ordered) sorted.sortWith(byLayer)
+        return sorted
     }
 
     fun clear() {

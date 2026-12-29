@@ -34,6 +34,7 @@ class OFontRenderer(
     companion object {
         private const val COLOR_CODE_CHARS = "0123456789abcdefklmnor"
         private const val MAX_WIDTH_CACHE = 4096
+        private const val MAX_LAYOUT_CACHE = 512
 
         private val SYMBOL_REPLACEMENTS: Map<Char, Char> = mapOf(
             '▬' to '=', '❤' to '♥', '⋆' to '☆', '☠' to '☆', '✰' to '☆', '✫' to '☆',
@@ -44,6 +45,40 @@ class OFontRenderer(
 
     private val colorCode = IntArray(32)
     private val widthCache = HashMap<String, Int>()
+    // Per-draw scratch reused to avoid allocating a list / builder for every string (render thread only).
+    private val decorationScratch = ArrayList<Decoration>(4)
+    private val runScratch = StringBuilder(64)
+
+    private class LayoutGlyph(
+        val header: Int,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val scaleX: Float,
+        val scaleY: Float,
+        /** -1 = use the caller's argb; 0..15 = § palette index (+16 at draw time when shadow). */
+        val colorIndex: Int
+    )
+
+    private class GlyphLayout(
+        val glyphs: Array<LayoutGlyph>,
+        /** Pen advance relative to startX. */
+        val advance: Float,
+        val storeRevision: Long,
+        val faceId: Int
+    )
+
+    /**
+     * § 解析 + 整形 + 逐字定位的结果缓存（LRU）。GlyphStore.revision 变化（异步字形补齐）或字体
+     * face 变化时失效；含下划线/删除线或回退字形的字符串不进缓存。
+     */
+    private val layoutCache = object : LinkedHashMap<String, GlyphLayout>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, GlyphLayout>): Boolean =
+            size > MAX_LAYOUT_CACHE
+    }
+
+    private val noDecoration: (Float, Float, Float, Float, Int) -> Unit = { _, _, _, _, _ -> }
 
     private var cachedDisplayWidth = -1
     private var cachedDisplayHeight = -1
@@ -108,6 +143,43 @@ class OFontRenderer(
         return renderSlugTracked(prepared, x - 1.0, y.toDouble(), adjustColor(color, false), tracking)
     }
 
+    /**
+     * 绘制 [text] 的外发光层（字形覆盖度的高斯模糊），位置与 [drawString] 完全重合；应先画它再画实体字。
+     * [glowRadius] 为 GUI 逻辑像素半径；[passes] 重复提交以叠加亮度（对应 Epsilon-Edit BlurText 的 intensity）。
+     */
+    fun drawStringGlow(text: String, x: Float, y: Float, color: Int, glowRadius: Float, passes: Int = 1): Float {
+        if (glowRadius <= 0f || text.isEmpty()) return x
+        val prepared = sanitize(text)
+        if (prepared.isEmpty()) return x
+        val argb = adjustColor(color, false)
+        var end = x
+        val count = passes.coerceIn(1, 5)
+        repeat(count) {
+            end = renderSlugGlow(prepared, x - 1.0, y.toDouble(), argb, glowRadius)
+        }
+        return end
+    }
+
+    /** 外发光绘制：与 [renderSlug] 同布局，但字形以 mode 2（模糊覆盖度）提交，不处理 § 码与装饰线。 */
+    private fun renderSlugGlow(text: String, startX: Double, startY: Double, argb: Int, glowRadius: Float): Float {
+        ensureDeviceScale(currentDeviceScale())
+        SlugRenderer.pumpUploads()
+        val baseline = startY.toFloat() + ascent
+        val emLogical = font.size2D * 0.5f
+        val provider = ShapingRuntime.provider
+        val faceId = shapedFace()
+        val store = ensureGlyphStore(provider, faceId)
+        val painter = SlugTextPainter(
+            provider, faceId, store, slugHeaderCache, emLogical, baseline,
+            currentView(),
+            { _, _, _, _, _ -> },
+            glowRadiusLogical = glowRadius
+        )
+        val end = painter.drawRun(text, argb, false, false, startX.toFloat())
+        painter.flush()
+        return end
+    }
+
     fun getStringWidth(text: String?): Int {
         if (text.isNullOrEmpty()) {
             return 0
@@ -170,6 +242,7 @@ class OFontRenderer(
         glyphStoreFaceId = -1
         glyphStoreProvider = null
         slugHeaderCache.clear()
+        layoutCache.clear()
     }
 
     /** 按 § 颜色/格式码切段整形，宽度以逻辑 em 换算回 GUI 单位。 */
@@ -182,7 +255,8 @@ class OFontRenderer(
         val emLogical = font.size2D * 0.5f
         var total = 0f
         var count = 0
-        val run = StringBuilder()
+        val run = runScratch
+        run.setLength(0)
         var index = 0
         while (index <= prepared.length) {
             if (index == prepared.length || (prepared[index] == '\u00a7' && index + 1 < prepared.length)) {
@@ -206,9 +280,14 @@ class OFontRenderer(
             glyphStore = GlyphStore(provider, faceId)
             glyphStoreFaceId = faceId
             glyphStoreProvider = provider
+            layoutCache.clear()
         }
         return glyphStore!!
     }
+
+    /** Per-string view query only when not inside a Renderer2D text run (which captures it once). */
+    private fun currentView(): SlugRenderer.SlugView? =
+        if (SlugRenderer.isBatching()) null else SlugRenderer.captureView()
 
     /** 带字距文本绘制（不解析 § 码，无下划线/删除线）。 */
     private fun renderSlugTracked(prepared: String, startX: Double, startY: Double, argb: Int, tracking: Float): Float {
@@ -219,32 +298,50 @@ class OFontRenderer(
         val provider = ShapingRuntime.provider
         val faceId = shapedFace()
         val store = ensureGlyphStore(provider, faceId)
-        val decorations = ArrayList<Decoration>(0)
+        val decorations = decorationScratch
+        decorations.clear()
         val painter = SlugTextPainter(
             provider, faceId, store, slugHeaderCache, emLogical, baseline,
-            SlugRenderer.captureView(),
+            currentView(),
             { x0, x1, y, thickness, color -> decorations.add(Decoration(x0, x1, y, thickness, color)) },
             tracking
         )
         val end = painter.drawRun(prepared, argb, false, false, startX.toFloat())
         painter.flush()
-        drawDecorations(decorations)
+        if (decorations.isNotEmpty()) {
+            SlugRenderer.flushTextBatch()
+            drawDecorations(decorations)
+        }
         return end
     }
 
     private fun renderSlug(text: String, startX: Double, startY: Double, argb: Int, shadow: Boolean): Float {
         ensureDeviceScale(currentDeviceScale())
         SlugRenderer.pumpUploads()
-        val baseline = startY.toFloat() + ascent
-        var penX = startX.toFloat()
-        val emLogical = font.size2D * 0.5f
         val provider = ShapingRuntime.provider
         val faceId = shapedFace()
         val store = ensureGlyphStore(provider, faceId)
-        val decorations = ArrayList<Decoration>(0)
+
+        // Layout cache: skip § parsing / shaping / positioning on hit; invalidated by GlyphStore.revision.
+        val cached = layoutCache[text]
+        if (cached != null && cached.faceId == faceId && cached.storeRevision == store.revision) {
+            return drawCachedLayout(cached, provider, faceId, store, startX, startY, argb, shadow)
+        }
+        val built = buildLayout(text, provider, faceId, store)
+        if (built != null) {
+            layoutCache[text] = built
+            return drawCachedLayout(built, provider, faceId, store, startX, startY, argb, shadow)
+        }
+
+        // 通用路径：含下划线/删除线装饰或回退字形（SLUG 数据不可用）时不走缓存。
+        val baseline = startY.toFloat() + ascent
+        var penX = startX.toFloat()
+        val emLogical = font.size2D * 0.5f
+        val decorations = decorationScratch
+        decorations.clear()
         val painter = SlugTextPainter(
             provider, faceId, store, slugHeaderCache, emLogical, baseline,
-            SlugRenderer.captureView(),
+            currentView(),
             { x0, x1, y, thickness, color -> decorations.add(Decoration(x0, x1, y, thickness, color)) }
         )
         painter.strikeOffset = ascent * 0.4f
@@ -252,7 +349,8 @@ class OFontRenderer(
         var currentColor = argb
         var underline = false
         var strikeThrough = false
-        val run = StringBuilder()
+        val run = runScratch
+        run.setLength(0)
         var index = 0
         while (true) {
             if (index >= text.length) {
@@ -291,8 +389,115 @@ class OFontRenderer(
             index++
         }
         painter.flush()
-        drawDecorations(decorations)
+        if (decorations.isNotEmpty()) {
+            SlugRenderer.flushTextBatch()
+            drawDecorations(decorations)
+        }
         return penX
+    }
+
+    /** 解析 § 码并预计算每个字形的 quad；遇到装饰线或回退字形返回 null（走通用路径）。 */
+    private fun buildLayout(text: String, provider: ShapingProvider, faceId: Int, store: GlyphStore): GlyphLayout? {
+        val emLogical = font.size2D * 0.5f
+        val ascent0 = ascent
+        val glyphs = ArrayList<LayoutGlyph>(text.length)
+        var penX = 0f
+        var colorIndex = -1
+        val run = runScratch
+        run.setLength(0)
+        var index = 0
+
+        fun flushRun(): Boolean {
+            if (run.isEmpty()) return true
+            val runText = run.toString()
+            run.setLength(0)
+            val shaped = provider.shape(faceId, runText, 0).glyphs
+            for (glyph in shaped) {
+                val cluster = glyph.cluster.coerceIn(0, runText.length - 1)
+                val codePoint = runText.codePointAt(cluster)
+                val data = store.get(codePoint)
+                val gx = penX + glyph.xOffset * emLogical
+                if (data != null) {
+                    val packed = data.packed
+                    if (packed == null) return false
+                    var header = slugHeaderCache[data.glyphKey]
+                    if (header == null) {
+                        header = SlugRenderer.registerGlyph(faceId, data.glyphKey, packed)
+                        slugHeaderCache[data.glyphKey] = header
+                    }
+                    if (header < 0) return false
+                    val local = data.local
+                    val left = gx + local.originX * emLogical
+                    val top = ascent0 - (local.originY + local.sizeY) * emLogical
+                    val right = left + local.sizeX * emLogical
+                    val bottom = top + local.sizeY * emLogical
+                    glyphs.add(
+                        LayoutGlyph(
+                            header, left, top, right, bottom,
+                            local.sizeX * emLogical, local.sizeY * emLogical, colorIndex
+                        )
+                    )
+                }
+                penX = gx + glyph.xAdvance * emLogical
+            }
+            return true
+        }
+
+        while (true) {
+            if (index >= text.length) {
+                if (!flushRun()) return null
+                break
+            }
+            val character = text[index]
+            if (character == '\u00a7' && index + 1 < text.length) {
+                if (!flushRun()) return null
+                val code = COLOR_CODE_CHARS.indexOf(text[index + 1].lowercaseChar())
+                if (code < 16) {
+                    colorIndex = if (code < 0) 15 else code
+                } else if (code == 18 || code == 19) {
+                    return null
+                } else if (code == 21) {
+                    colorIndex = -1
+                }
+                index += 2
+                continue
+            }
+            run.append(character)
+            index++
+        }
+        return GlyphLayout(glyphs.toTypedArray(), penX, store.revision, faceId)
+    }
+
+    private fun drawCachedLayout(
+        layout: GlyphLayout,
+        provider: ShapingProvider,
+        faceId: Int,
+        store: GlyphStore,
+        startX: Double,
+        startY: Double,
+        argb: Int,
+        shadow: Boolean
+    ): Float {
+        val emLogical = font.size2D * 0.5f
+        val painter = SlugTextPainter(
+            provider, faceId, store, slugHeaderCache, emLogical, startY.toFloat() + ascent,
+            currentView(), noDecoration
+        )
+        val sx = startX.toFloat()
+        val sy = startY.toFloat()
+        val glyphs = layout.glyphs
+        for (i in glyphs.indices) {
+            val g = glyphs[i]
+            if (!SlugRenderer.isGlyphReady(g.header)) continue
+            val color = if (g.colorIndex < 0) argb
+            else (argb and -0x1000000) or colorCode[if (shadow) g.colorIndex + 16 else g.colorIndex]
+            painter.emitSlugQuad(
+                sx + g.left, sy + g.top, sx + g.right, sy + g.bottom,
+                g.header, g.scaleX, g.scaleY, color
+            )
+        }
+        painter.flush()
+        return sx + layout.advance
     }
 
     private fun drawDecorations(decorations: List<Decoration>) {

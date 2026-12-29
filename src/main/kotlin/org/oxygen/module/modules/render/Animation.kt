@@ -2,7 +2,6 @@ package org.oxygen.module.modules.render
 
 import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.util.MathHelper
-import org.lwjgl.opengl.GL11
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.module.Category
 import org.oxygen.module.Module
@@ -29,27 +28,21 @@ class Animation : Module() {
                 GlStateManager.rotate(-f * 55.0f / 2.0f, -8.0f, -0.0f, 9.0f)
                 GlStateManager.rotate(-f * 45.0f, 1.0f, f / 2.0f, -0.0f)
                 doBlockTransformations()
-                GL11.glTranslated(1.2, 0.3, 0.5)
-                GL11.glTranslatef(-1.0f, if (mc.thePlayer.isSneaking) -0.1f else -0.2f, 0.2f)
+                GlStateManager.translate(1.2, 0.3, 0.5)
+                GlStateManager.translate(-1.0f, if (mc.thePlayer.isSneaking) -0.1f else -0.2f, 0.2f)
             }
             "exhibition" -> {
-                val side = 1.0f
-                val progress = MathHelper.sin(MathHelper.sqrt_float(swingProgress) * Math.PI.toFloat())
-                GlStateManager.translate(0.56f, -0.52f + equipProgress * -0.6f, -0.72f)
-                GlStateManager.translate(side * 0.29f, -0.01f, -0.18f)
+                GlStateManager.translate(0.56f, -0.52f, -0.71999997f)
+                GlStateManager.translate(0.0f, equipProgress / 2 * -0.6f, 0.0f)
                 GlStateManager.rotate(45.0f, 0.0f, 1.0f, 0.0f)
-                val ySwing = MathHelper.sin(swingProgress * swingProgress * Math.PI.toFloat())
-                val xzSwing = MathHelper.sin(MathHelper.sqrt_float(swingProgress) * Math.PI.toFloat())
-                GlStateManager.rotate(side * ySwing * -20.0f, 0.0f, 1.0f, 0.0f)
-                GlStateManager.rotate(side * xzSwing * -20.0f, 0.0f, 0.0f, 1.0f)
-                GlStateManager.rotate(side * xzSwing * -80.0f, 1.0f, 0.0f, 0.0f)
+                val f = MathHelper.sin(swingProgress * swingProgress * Math.PI.toFloat())
+                val f1 = MathHelper.sin(MathHelper.sqrt_float(swingProgress) * Math.PI.toFloat())
+                GlStateManager.rotate(f * -20.0f, 0.0f, 1.0f, 0.0f)
+                GlStateManager.rotate(f1 * -20.0f, 0.0f, 0.0f, 1.0f)
+                GlStateManager.rotate(f1 * -80.0f, 1.0f, 0.0f, 0.0f)
                 GlStateManager.scale(0.4f, 0.4f, 0.4f)
-                rotateDegrees(side * progress * -40.0f, -0.3f, 1.0f, 1.3f)
-                rotateDegrees(side * progress * 50.0f, progress / 2.0f, 0.0f, 4.0f)
-                rotateDegrees(side * progress * 40.0f, 1.0f, progress / 2.0f, 0.0f)
-                rotateDegrees(side * progress * -20.7f, 0.3f, 0.1f, 0.4f)
-                GlStateManager.scale(0.9f, 0.9f, 0.9f)
                 doBlockTransformations()
+                GlStateManager.translate(0.1f, if (mc.thePlayer.isSneaking) -0.15f else -0.3f, 0.05f)
             }
             "1.7" -> {
                 transformFirstPersonItem(0.0f, 0.0f)

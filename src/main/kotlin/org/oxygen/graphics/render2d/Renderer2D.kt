@@ -12,6 +12,7 @@ import org.oxygen.graphics.core.RectF
 import org.oxygen.graphics.shaders.GlShader
 import org.oxygen.graphics.shaders.UiShader
 import org.oxygen.graphics.text.TextBridge
+import org.oxygen.graphics.text.slug.SlugRenderer
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -104,6 +105,18 @@ class Renderer2D {
         if (entries.isEmpty()) return
         val sh = ensureShader()
         val saved = GlState.capture()
+        // Consecutive Text commands share one GlState capture/restore and one SLUG vertex batch.
+        // The SLUG text path saves and restores everything it touches (program, VBO, vertex attribs,
+        // texture units, matrix), so per-command snapshots (~50 glGet* round trips per line) and
+        // per-string drawBatch calls were pure overhead; one capture + one upload per contiguous run.
+        var textState: GlState? = null
+        fun closeTextRun() {
+            val pending = textState ?: return
+            textState = null
+            SlugRenderer.endBatch()
+            pending.restore()
+            sh?.let { setupProjection(it, frame) }
+        }
         try {
             setupPassState()
             batchVertices = 0
@@ -113,6 +126,7 @@ class Renderer2D {
 
             for (entry in entries) {
                 if (!scissorApplied || entry.scissor != appliedScissor) {
+                    closeTextRun()
                     flushBatch(sh, frame)
                     applyScissor(entry.scissor, frame)
                     appliedScissor = entry.scissor
@@ -124,25 +138,35 @@ class Renderer2D {
                 val cmd = entry.command
                 if (cmd is Render2DCommand.Text) {
                     flushBatch(sh, frame)
-                    drawTextCommand(cmd, frame)
-                } else if (sh == null) {
-                    fallbackDraw(cmd, frame)
-                } else {
-                    // Segmented shadow uniforms are shared by the batch, so isolate each command.
-                    if (cmd is Render2DCommand.SegmentedShadow) {
-                        if (batchSegments !== cmd) {
-                            flushBatch(sh, frame)
-                            batchSegments = cmd
-                        }
-                    } else if (batchSegments != null) {
-                        flushBatch(sh, frame)
-                        batchSegments = null
+                    if (textState == null) {
+                        SlugRenderer.beginBatch()
+                        textState = GlState.capture()
                     }
-                    enqueue(cmd)
+                    drawTextCommand(cmd, frame)
+                } else {
+                    closeTextRun()
+                    if (sh == null) {
+                        fallbackDraw(cmd, frame)
+                    } else {
+                        // Segmented shadow uniforms are shared by the batch, so isolate each command.
+                        if (cmd is Render2DCommand.SegmentedShadow) {
+                            if (batchSegments !== cmd) {
+                                flushBatch(sh, frame)
+                                batchSegments = cmd
+                            }
+                        } else if (batchSegments != null) {
+                            flushBatch(sh, frame)
+                            batchSegments = null
+                        }
+                        enqueue(cmd)
+                    }
                 }
             }
+            closeTextRun()
             flushBatch(sh, frame)
         } finally {
+            // A mid-run exception must not leave the renderer accumulating into a dead batch.
+            if (SlugRenderer.isBatching()) SlugRenderer.cancelBatch()
             if (shader != null) {
                 runCatching { disableAttribArrays() }
                 runCatching { GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0) }
@@ -425,37 +449,34 @@ class Renderer2D {
     // ---------------------------------------------------------------- text
 
     private fun drawTextCommand(cmd: Render2DCommand.Text, frame: Frame) {
-        val before = GlState.capture()
+        // TextBridge mirrors FlatUi's text math, which expects the caller's modelview to already
+        // contain the virtual canvas transform (translate origin, scale canvasScale). Our vertex
+        // shader bypasses the fixed matrix, so install it here around the font draw. GL state
+        // save/restore is owned by draw() once per contiguous Text run.
+        GlStateManager.pushMatrix()
+        GlStateManager.translate(frame.originLogicalX, frame.originLogicalY, 0f)
+        GlStateManager.scale(frame.canvasScale, frame.canvasScale, 1f)
         try {
-            // TextBridge mirrors FlatUi's text math, which expects the caller's modelview to already
-            // contain the virtual canvas transform (translate origin, scale canvasScale). Our vertex
-            // shader bypasses the fixed matrix, so install it here around the font draw.
-            GlStateManager.pushMatrix()
-            GlStateManager.translate(frame.originLogicalX, frame.originLogicalY, 0f)
-            GlStateManager.scale(frame.canvasScale, frame.canvasScale, 1f)
-            try {
-                TextBridge.drawText(
-                    text = cmd.text,
-                    vx = cmd.x,
-                    vy = cmd.y,
-                    baseSize = cmd.baseSize,
-                    color = cmd.color,
-                    centered = cmd.centered,
-                    tracking = cmd.tracking,
-                    canvasScale = frame.canvasScale,
-                    originX = frame.originLogicalX,
-                    originY = frame.originLogicalY,
-                    fontName = cmd.fontName,
-                    shadow = cmd.shadow
-                )
-            } finally {
-                GlStateManager.popMatrix()
-            }
-            stats.recordText()
+            TextBridge.drawText(
+                text = cmd.text,
+                vx = cmd.x,
+                vy = cmd.y,
+                baseSize = cmd.baseSize,
+                color = cmd.color,
+                centered = cmd.centered,
+                tracking = cmd.tracking,
+                canvasScale = frame.canvasScale,
+                originX = frame.originLogicalX,
+                originY = frame.originLogicalY,
+                fontName = cmd.fontName,
+                shadow = cmd.shadow,
+                glowRadius = cmd.glowRadius,
+                glowPasses = cmd.glowPasses
+            )
         } finally {
-            before.restore()
-            shader?.let { setupProjection(it, frame) }
+            GlStateManager.popMatrix()
         }
+        stats.recordText()
     }
 
     // ---------------------------------------------------------------- fallback (no shader)
@@ -467,7 +488,7 @@ class Renderer2D {
         }
         when (cmd) {
             is Render2DCommand.RoundRect -> fallbackQuad(cmd.bounds, cmd.color, frame)
-            is Render2DCommand.Outline -> fallbackQuad(cmd.bounds, cmd.color, frame)
+            is Render2DCommand.Outline -> fallbackOutline(cmd, frame)
             is Render2DCommand.Gradient -> fallbackQuad(cmd.bounds, cmd.startColor, frame)
             is Render2DCommand.Texture -> fallbackTexture(cmd, frame)
             is Render2DCommand.Shadow, is Render2DCommand.SegmentedShadow, is Render2DCommand.Text -> {
@@ -512,6 +533,41 @@ class Renderer2D {
             GL11.glVertex2f(x1, y1)
             GL11.glVertex2f(x0, y1)
             GL11.glEnd()
+            GlStateManager.color(1f, 1f, 1f, 1f)
+        }
+    }
+
+    private fun fallbackOutline(cmd: Render2DCommand.Outline, frame: Frame) {
+        val b = cmd.bounds
+        withFallbackMatrix(frame) {
+            GlStateManager.color(
+                ((cmd.color shr 16) and 0xFF) / 255f,
+                ((cmd.color shr 8) and 0xFF) / 255f,
+                (cmd.color and 0xFF) / 255f,
+                ((cmd.color ushr 24) and 0xFF) / 255f
+            )
+            val x0 = b.x * frame.pxPerUnit + frame.originPxX
+            val y0 = b.y * frame.pxPerUnit + frame.originPxY
+            val x1 = b.right * frame.pxPerUnit + frame.originPxX
+            val y1 = b.bottom * frame.pxPerUnit + frame.originPxY
+            val t = min(max(1f, cmd.thickness * frame.pxPerUnit), min(x1 - x0, y1 - y0) * 0.5f)
+            if (t > 0f) {
+                // Four edge bars instead of a solid fill so content under the outline stays readable.
+                GL11.glBegin(GL11.GL_QUADS)
+                // top
+                GL11.glVertex2f(x0, y0); GL11.glVertex2f(x1, y0)
+                GL11.glVertex2f(x1, y0 + t); GL11.glVertex2f(x0, y0 + t)
+                // bottom
+                GL11.glVertex2f(x0, y1 - t); GL11.glVertex2f(x1, y1 - t)
+                GL11.glVertex2f(x1, y1); GL11.glVertex2f(x0, y1)
+                // left
+                GL11.glVertex2f(x0, y0 + t); GL11.glVertex2f(x0 + t, y0 + t)
+                GL11.glVertex2f(x0 + t, y1 - t); GL11.glVertex2f(x0, y1 - t)
+                // right
+                GL11.glVertex2f(x1 - t, y0 + t); GL11.glVertex2f(x1, y0 + t)
+                GL11.glVertex2f(x1, y1 - t); GL11.glVertex2f(x1 - t, y1 - t)
+                GL11.glEnd()
+            }
             GlStateManager.color(1f, 1f, 1f, 1f)
         }
     }

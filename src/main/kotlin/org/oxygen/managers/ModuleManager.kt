@@ -52,6 +52,7 @@ class ModuleManager {
         addModule(BlockOverlay())
         addModule(BlockESP())
         addModule(ChestESP())
+        addModule(CustomWeather())
         addModule(Xray())
         addModule(ESP())
         addModule(Fullbright())
