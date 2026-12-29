@@ -21,16 +21,21 @@ import java.awt.Color
 class ESP : Module() {
 
     private val mode by modeSetting("Mode", "Glow", arrayOf("Box", "2D", "Outline", "Glow"))
-    private val glowColors = LinkedHashMap(ColorUtils.defaultColors)
-    private val customGlowColor by colorSetting("CustomGlowColor", Color.WHITE.rgb,
+    private var glowColor = Color.WHITE
+    private val customGlowColor by colorSetting("CustomGlowColor", Color.WHITE.rgb, allowAlpha = false,
         visible = {
-            glowColor.equals("custom", true)
+            glowColors.equals("custom", true)
         },
         onChanged = { value ->
-            glowColors["Custom"] = Color(value, true)
+            glowColor = Color(value, true)
         })
 
-    private val glowColor by modeSetting("GlowColor", "Blue", glowColors.keys.toTypedArray())
+    private val glowColors by modeSetting("GlowColor", "White", ColorUtils.defaultColors.keys.toTypedArray(),
+        onChanged = { value -> run {
+            if (!value.equals("custom", true)) {
+                glowColor = ColorUtils.defaultColors[value]
+            }
+        }})
     private val glowOpacity by numberSetting("GlowOpacity", 100.0, 5.0, 100.0, 5.0, { mode.equals("Glow", true) })
     private val glowRadius by numberSetting("GlowRadius", 5.0, 2.0, 16.0, 1.0, { mode.equals("Glow", true) })
     val healthColor by modeSetting("HPColor", "Health", arrayOf("Health", "Static"))
@@ -72,7 +77,6 @@ class ESP : Module() {
     }
 
     private fun glowESP(event: Render3DEvent) {
-        val base = glowColors[glowColor] ?: glowColors["Blue"]!!
         val opacity = (glowOpacity.toFloat() / 100f).coerceIn(0f, 1f)
         val radius = glowRadius.toFloat()
         val targets = ArrayList<Entity>()
@@ -84,7 +88,7 @@ class ESP : Module() {
         if (targets.isEmpty()) {
             return
         }
-        WorldRenderer3D.glowEntities(targets, event.partialTicks, base.rgb, radius, opacity)
+        WorldRenderer3D.glowEntities(targets, event.partialTicks, glowColor.rgb, radius, opacity)
     }
 
     private fun doBoxESP(event: Render3DEvent) {

@@ -77,6 +77,11 @@ public class MixinGuiContainer {
 	@Inject(method = "drawScreen", at = @At("RETURN"))
 	private void oxygen$restoreMatrixOnReturn(int mouseX, int mouseY, float partialTicks, CallbackInfo ci) {
 		this.oxygen$popAll();
+		Minecraft mc = Minecraft.getMinecraft();
+		if (mc.thePlayer != null) {
+			org.oxygen.gui.hud.elements.ChestLootHudElement.INSTANCE.renderOverlay(
+					new net.minecraft.client.gui.ScaledResolution(mc));
+		}
 	}
 
 	@Unique

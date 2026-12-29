@@ -9,14 +9,12 @@ import org.oxygen.managers.HudManager
 import org.oxygen.gui.hud.HudEditorScreen
 import net.minecraft.client.entity.AbstractClientPlayer
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
-import net.minecraft.client.renderer.OpenGlHelper
 import net.minecraft.entity.EntityLivingBase
 import net.minecraft.util.ResourceLocation
 import net.minecraft.util.Vec3
-import org.lwjgl.BufferUtils
-import org.lwjgl.opengl.GL11
-import org.lwjgl.util.glu.GLU
+import org.oxygen.graphics.render2d.Canvas2D
+import org.oxygen.graphics.render3d.WorldToScreen
+import org.oxygen.gui.hud.HudSpace
 import java.awt.Color
 import java.util.Locale
 import java.util.Random
@@ -108,24 +106,25 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
     private var cardPlaced = false
     private var lastFrameNanos = 0L
 
-    private val modelViewBuf = BufferUtils.createFloatBuffer(16)
-    private val projectionBuf = BufferUtils.createFloatBuffer(16)
-    private val viewportBuf = BufferUtils.createIntBuffer(16)
-    private val screenBuf = BufferUtils.createFloatBuffer(3)
-    private val edgeBuf = BufferUtils.createFloatBuffer(3)
+    private val projOut = FloatArray(3)
+    private val edgeOut = FloatArray(3)
+    private val canvas = Canvas2D()
+    private var drawSpace: HudSpace? = null
+    private var drawScale = 1f
+    private var drawOriginX = 0f
+    private var drawOriginY = 0f
     private var projX = 0f
     private var projY = 0f
     private var projHalfWidth = 0f
     private var hasProj = false
 
     private fun updateProjection(target: EntityLivingBase?, partialTicks: Float) {
-        if (target == null) {
+        if (target == null || !WorldToScreen.valid) {
             hasProj = false
             projHalfWidth = 0f
             return
         }
         val pt = partialTicks.toDouble()
-        val rm = mc.renderManager
         val px = target.lastTickPosX + (target.posX - target.lastTickPosX) * pt
         val py = target.lastTickPosY + (target.posY - target.lastTickPosY) * pt + target.height.toDouble() * 0.5
         val pz = target.lastTickPosZ + (target.posZ - target.lastTickPosZ) * pt
@@ -135,7 +134,9 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
         val view = mc.renderViewEntity
         if (view != null) {
             val look = view.getLook(partialTicks)
-            val dot = look.dotProduct(Vec3(px - rm.viewerPosX, py - rm.viewerPosY, pz - rm.viewerPosZ))
+            val dot = look.dotProduct(
+                Vec3(px - WorldToScreen.viewerX, py - WorldToScreen.viewerY, pz - WorldToScreen.viewerZ)
+            )
             if (dot <= 0.1) {
                 hasProj = false
                 projHalfWidth = 0f
@@ -147,69 +148,14 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
                 rightZ = look.xCoord / horizontal
             }
         }
-        val halfWorld = target.width * 0.5
-        val ex = px + rightX * halfWorld
-        val ez = pz + rightZ * halfWorld
-
-        modelViewBuf.clear()
-        projectionBuf.clear()
-        viewportBuf.clear()
-        screenBuf.clear()
-        edgeBuf.clear()
-
-        val prevMatrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE)
-        GL11.glMatrixMode(GL11.GL_PROJECTION)
-        GL11.glPushMatrix()
-        GL11.glMatrixMode(GL11.GL_MODELVIEW)
-        GL11.glPushMatrix()
-        val ok: Boolean
-        val okEdge: Boolean
-        try {
-            GL11.glLoadIdentity()
-            mc.entityRenderer.setupCameraTransform(partialTicks, 0)
-            GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, modelViewBuf)
-            modelViewBuf.rewind()
-            GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, projectionBuf)
-            projectionBuf.rewind()
-            GL11.glGetInteger(GL11.GL_VIEWPORT, viewportBuf)
-            viewportBuf.rewind()
-            ok = GLU.gluProject(
-                (px - rm.viewerPosX).toFloat(),
-                (py - rm.viewerPosY).toFloat(),
-                (pz - rm.viewerPosZ).toFloat(),
-                modelViewBuf, projectionBuf, viewportBuf, screenBuf
-            )
-            modelViewBuf.rewind()
-            projectionBuf.rewind()
-            viewportBuf.rewind()
-            okEdge = GLU.gluProject(
-                (ex - rm.viewerPosX).toFloat(),
-                (py - rm.viewerPosY).toFloat(),
-                (ez - rm.viewerPosZ).toFloat(),
-                modelViewBuf, projectionBuf, viewportBuf, edgeBuf
-            )
-        } finally {
-            GL11.glMatrixMode(GL11.GL_PROJECTION)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(GL11.GL_MODELVIEW)
-            GL11.glPopMatrix()
-            GL11.glMatrixMode(prevMatrixMode)
-        }
-        if (!ok) {
-            hasProj = false
-            projHalfWidth = 0f
-            return
-        }
-        val depth = screenBuf.get(2)
-        if (depth !in 0f..1f) {
+        if (!WorldToScreen.projectWorldInto(px, py, pz, projOut)) {
             hasProj = false
             projHalfWidth = 0f
             return
         }
         val sr = ScaledResolution(mc)
-        val scale = sr.scaleFactor.toFloat()
-        val sx = screenBuf.get(0) / scale
-        val sy = (mc.displayHeight - screenBuf.get(1)) / scale
+        val sx = projOut[0]
+        val sy = projOut[1]
         if (sx < -OFF_SCREEN_MARGIN || sx > sr.scaledWidth + OFF_SCREEN_MARGIN
             || sy < -OFF_SCREEN_MARGIN || sy > sr.scaledHeight + OFF_SCREEN_MARGIN
         ) {
@@ -217,9 +163,12 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
             projHalfWidth = 0f
             return
         }
+        val halfWorld = target.width * 0.5
+        val ex = px + rightX * halfWorld
+        val ez = pz + rightZ * halfWorld
         var halfW = 0f
-        if (okEdge && edgeBuf.get(2) in 0f..1f) {
-            halfW = Math.abs(edgeBuf.get(0) / scale - sx).toFloat()
+        if (WorldToScreen.projectWorldInto(ex, py, ez, edgeOut)) {
+            halfW = kotlin.math.abs(edgeOut[0] - sx).toFloat()
         }
         projX = sx
         projY = sy
@@ -265,43 +214,52 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
         updateCardPosition(sr, now, delta, cardW, cardH)
         hud.setDynamicBounds(cardX, cardY, cardW, cardH)
 
+        val space = HudSpace(sr)
+        drawSpace = space
         var bgDrawn = false
         if (isHudBlurOn() && hud.frosted && fade > 0.995f && BlurEngine.isAvailable()) {
             bgDrawn = BlurEngine.panel(cardX, cardY, cardW, cardH)
                 .round(RADIUS * scale)
+                .smooth()
                 .tint(withAlpha(SURFACE_CONTAINER_HIGH, BLUR_COVERAGE))
                 .draw()
         }
-        if (!bgDrawn) {
-            drawRoundedRect(
-                cardX, cardY, cardW, cardH, RADIUS * scale,
-                scaleAlpha(withAlpha(SURFACE_CONTAINER_HIGH, 0.93f), fade)
-            )
-        }
 
-        if (fade > 0.002f) {
-            val lowFactor = lowHealthAnim.value().coerceIn(0f, 1f)
-            val pulse = 0.55f + 0.45f * (0.5f + 0.5f * sin((now % 1600L) / 1600.0 * Math.PI * 2.0).toFloat())
-            val borderEmphasis = max(hitVisual.coerceIn(0f, 1f), lowFactor * pulse).coerceIn(0f, 1f)
-            val borderColor = scaleAlpha(
-                mixSrgb(Color.WHITE, HIT_RED, borderEmphasis),
-                (0.10f + 0.26f * borderEmphasis) * fade
-            )
-            drawRoundedOutline(cardX, cardY, cardW, cardH, RADIUS * scale, max(1f, scale), borderColor)
-        }
-
-        val centerX = cardX + cardW / 2f
-        val centerY = cardY + cardH / 2f
-        val contentAlpha = fade * contentAnim.value()
-        GlStateManager.pushMatrix()
+        canvas.begin(sr)
         try {
-            GlStateManager.translate(centerX, centerY, 0f)
-            val s = scale * (0.96f + 0.04f * fade)
-            GlStateManager.scale(s, s, 1f)
-            GlStateManager.translate(-layoutWidth / 2f, -HEIGHT / 2f, 0f)
-            drawCard(layoutWidth, contentAlpha)
+            // Root card: screen logical coordinates.
+            drawScale = 1f
+            drawOriginX = 0f
+            drawOriginY = 0f
+            if (!bgDrawn) {
+                drawRoundedRect(
+                    cardX, cardY, cardW, cardH, RADIUS * scale,
+                    scaleAlpha(withAlpha(SURFACE_CONTAINER_HIGH, 0.93f), fade)
+                )
+            }
+            if (fade > 0.002f) {
+                val lowFactor = lowHealthAnim.value().coerceIn(0f, 1f)
+                val pulse = 0.55f + 0.45f * (0.5f + 0.5f * sin((now % 1600L) / 1600.0 * Math.PI * 2.0).toFloat())
+                val borderEmphasis = max(hitVisual.coerceIn(0f, 1f), lowFactor * pulse).coerceIn(0f, 1f)
+                val borderColor = scaleAlpha(
+                    mixSrgb(Color.WHITE, HIT_RED, borderEmphasis),
+                    (0.10f + 0.26f * borderEmphasis) * fade
+                )
+                drawRoundedOutline(cardX, cardY, cardW, cardH, RADIUS * scale, max(1f, scale), borderColor)
+
+                val centerX = cardX + cardW / 2f
+                val centerY = cardY + cardH / 2f
+                val contentAlpha = fade * contentAnim.value()
+                val s = scale * (0.96f + 0.04f * fade)
+                drawScale = s
+                drawOriginX = centerX - (layoutWidth / 2f) * s
+                drawOriginY = centerY - (HEIGHT / 2f) * s
+                drawCard(layoutWidth, contentAlpha)
+            }
+            canvas.flush()
         } finally {
-            GlStateManager.popMatrix()
+            canvas.end()
+            drawSpace = null
         }
         return true
     }
@@ -502,7 +460,11 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
         }
 
         drawHealthBar(contentX, barY, contentW, alpha)
-        particles.render(alpha)
+        particles.render(
+            alpha,
+            { cx, cy, radius, color -> canvas.circle(localVx(cx), localVy(cy), localLen(radius), color) },
+            { cx, cy, radius, color, a -> drawGlow(cx, cy, radius, color, a) }
+        )
     }
 
     private fun drawAvatar(alpha: Float) {
@@ -511,49 +473,36 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
         }
         val hit = hitVisual.coerceIn(0f, 1f)
         val squash = 1f - HIT_SHRINK * hit
-        val pushed = squash < 0.999f
-        if (pushed) {
-            GlStateManager.pushMatrix()
-            GlStateManager.translate(AVATAR_CENTER, AVATAR_CENTER, 0f)
-            GlStateManager.scale(squash, squash, 1f)
-            GlStateManager.translate(-AVATAR_CENTER, -AVATAR_CENTER, 0f)
-        }
-        try {
-            drawRoundedRect(
-                PAD_L, AVATAR_Y, AVATAR, AVATAR, AVATAR_RADIUS,
-                scaleAlpha(SECONDARY_CONTAINER, alpha)
-            )
-            val skin = cachedSkin
-            if (skin != null) {
-                val tint = if (hit > 0.01f) {
-                    Color(mixSrgb(Color.WHITE, HIT_RED, hit * 0.85f), true)
-                } else {
-                    Color.WHITE
-                }
-                drawTextureSubrect(
-                    skin, PAD_L + 2f, AVATAR_Y + 2f, AVATAR - 4f, AVATAR - 4f,
-                    8f / 64f, 8f / 64f, 16f / 64f, 16f / 64f,
-                    scaleAlpha(tint, alpha), nearest = true
-                )
+        fun ax(v: Float) = AVATAR_CENTER + (v - AVATAR_CENTER) * squash
+        fun asz(v: Float) = v * squash
+
+        drawRoundedRect(
+            ax(PAD_L), ax(AVATAR_Y), asz(AVATAR), asz(AVATAR), AVATAR_RADIUS * squash,
+            scaleAlpha(SECONDARY_CONTAINER, alpha)
+        )
+        val skin = cachedSkin
+        if (skin != null) {
+            val tint = if (hit > 0.01f) {
+                Color(mixSrgb(Color.WHITE, HIT_RED, hit * 0.85f), true)
             } else {
-                val letter = if (cachedName.isEmpty()) "?" else cachedName.substring(0, 1).uppercase(Locale.ROOT)
-                val base = if (hit > 0.01f) {
-                    Color(mixSrgb(ON_SECONDARY_CONTAINER, HIT_RED, hit * 0.85f), true)
-                } else {
-                    ON_SECONDARY_CONTAINER
-                }
-                drawText(FONT_NAME, letter, AVATAR_CENTER, AVATAR_CENTER, scaleAlpha(base, alpha), ALIGN_CENTER)
+                Color.WHITE
             }
-            if (hit > 0.01f) {
-                TargetHudParticles.halo(
-                    AVATAR_CENTER, AVATAR_CENTER, AVATAR * 0.5f,
-                    ERROR.rgb, 0.20f * hit * alpha
-                )
+            drawTextureSubrect(
+                skin, ax(PAD_L + 2f), ax(AVATAR_Y + 2f), asz(AVATAR - 4f), asz(AVATAR - 4f),
+                8f / 64f, 8f / 64f, 16f / 64f, 16f / 64f,
+                scaleAlpha(tint, alpha)
+            )
+        } else {
+            val letter = if (cachedName.isEmpty()) "?" else cachedName.substring(0, 1).uppercase(Locale.ROOT)
+            val base = if (hit > 0.01f) {
+                Color(mixSrgb(ON_SECONDARY_CONTAINER, HIT_RED, hit * 0.85f), true)
+            } else {
+                ON_SECONDARY_CONTAINER
             }
-        } finally {
-            if (pushed) {
-                GlStateManager.popMatrix()
-            }
+            drawText(FONT_NAME, letter, AVATAR_CENTER, AVATAR_CENTER, scaleAlpha(base, alpha), ALIGN_CENTER)
+        }
+        if (hit > 0.01f) {
+            drawGlow(AVATAR_CENTER, AVATAR_CENTER, AVATAR * 0.5f * squash, ERROR.rgb, 0.20f * hit * alpha)
         }
     }
 
@@ -591,14 +540,20 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
         if (text.isEmpty() || ((color ushr 24) and 0xFF) <= 0) {
             return
         }
-        val font = Oxygen.fontmanager.font(size)
-        val w = font.getStringWidth(text).toFloat()
+        val space = drawSpace ?: return
+        val w = Oxygen.fontmanager.font(size).getStringWidth(text).toFloat()
         val tx = when (align) {
             ALIGN_CENTER -> x - w / 2f
             ALIGN_RIGHT -> x - w
             else -> x
         }
-        font.drawString(text, tx, yCenter - font.getHeight() / 2f, color)
+        canvas.text(
+            space.vx(drawOriginX + tx * drawScale),
+            space.vy(drawOriginY + yCenter * drawScale),
+            text,
+            space.baseSize(size * drawScale),
+            color
+        )
     }
 
     private fun truncateText(size: Int, text: String, maxWidth: Float): String {
@@ -624,187 +579,64 @@ class TargetHudRenderer(private val hud: TargetHudElement) {
         return text.substring(0, low) + ellipsis
     }
 
+    private fun localVx(x: Float): Float {
+        val space = drawSpace ?: return 0f
+        return space.vx(drawOriginX + x * drawScale)
+    }
+
+    private fun localVy(y: Float): Float {
+        val space = drawSpace ?: return 0f
+        return space.vy(drawOriginY + y * drawScale)
+    }
+
+    private fun localLen(v: Float): Float {
+        val space = drawSpace ?: return 0f
+        return v * drawScale / space.scale
+    }
+
     private fun drawRoundedRect(x: Float, y: Float, w: Float, h: Float, radius: Float, color: Int) {
-        if (w <= 0f || h <= 0f) {
-            return
-        }
-        val a = ((color ushr 24) and 0xFF) / 255f
-        if (a <= 0.001f) {
-            return
-        }
+        if (w <= 0f || h <= 0f || ((color ushr 24) and 0xFF) <= 0) return
         val r = min(radius, min(w, h) / 2f).coerceAtLeast(0f)
-        val hadTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-        val hadCull = GL11.glIsEnabled(GL11.GL_CULL_FACE)
-        GlStateManager.disableTexture2D()
-        GlStateManager.disableCull()
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        val cr = ((color shr 16) and 0xFF) / 255f
-        val cg = ((color shr 8) and 0xFF) / 255f
-        val cb = (color and 0xFF) / 255f
-        setColor(cr, cg, cb, a)
-        try {
-            if (r <= 0.01f) {
-                GL11.glBegin(GL11.GL_QUADS)
-                quad(x, y, x + w, y + h)
-                GL11.glEnd()
-            } else {
-                GL11.glBegin(GL11.GL_QUADS)
-                quad(x + r, y, x + w - r, y + h)
-                quad(x, y + r, x + r, y + h - r)
-                quad(x + w - r, y + r, x + w, y + h - r)
-                GL11.glEnd()
-                cornerFan(x + r, y + r, r, 180.0, 270.0)
-                cornerFan(x + w - r, y + r, r, 270.0, 360.0)
-                cornerFan(x + w - r, y + h - r, r, 0.0, 90.0)
-                cornerFan(x + r, y + h - r, r, 90.0, 180.0)
-            }
-        } finally {
-            resetColor()
-            restoreTexture(hadTexture)
-            if (hadCull) GlStateManager.enableCull() else GlStateManager.disableCull()
-        }
+        canvas.roundRect(localVx(x), localVy(y), localLen(w), localLen(h), localLen(r), color)
     }
 
     private fun drawRoundedOutline(
         x: Float, y: Float, w: Float, h: Float, radius: Float, thickness: Float, color: Int
     ) {
-        if (w <= 0f || h <= 0f || thickness <= 0f) {
-            return
-        }
-        val a = ((color ushr 24) and 0xFF) / 255f
-        if (a <= 0.001f) {
-            return
-        }
+        if (w <= 0f || h <= 0f || thickness <= 0f || ((color ushr 24) and 0xFF) <= 0) return
         val r = min(radius, min(w, h) / 2f).coerceAtLeast(0f)
-        val innerR = max(0f, r - thickness)
-        val outer = roundedRectPoints(x, y, w, h, r)
-        val inner = roundedRectPoints(x + thickness, y + thickness, w - thickness * 2f, h - thickness * 2f, innerR)
-        val hadTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-        val hadCull = GL11.glIsEnabled(GL11.GL_CULL_FACE)
-        GlStateManager.disableTexture2D()
-        GlStateManager.disableCull()
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        setColor(((color shr 16) and 0xFF) / 255f, ((color shr 8) and 0xFF) / 255f, (color and 0xFF) / 255f, a)
-        try {
-            GL11.glBegin(GL11.GL_TRIANGLE_STRIP)
-            for (i in 0..outer.size) {
-                val idx = i % outer.size
-                GL11.glVertex2f(outer[idx].first, outer[idx].second)
-                GL11.glVertex2f(inner[idx].first, inner[idx].second)
-            }
-            GL11.glEnd()
-        } finally {
-            resetColor()
-            restoreTexture(hadTexture)
-            if (hadCull) GlStateManager.enableCull() else GlStateManager.disableCull()
-        }
-    }
-
-    private fun roundedRectPoints(x: Float, y: Float, w: Float, h: Float, radius: Float): List<Pair<Float, Float>> {
-        val r = min(radius, min(w, h) / 2f).coerceAtLeast(0f)
-        val points = ArrayList<Pair<Float, Float>>(24)
-        val steps = 5
-        fun arc(cx: Float, cy: Float, startDeg: Double, endDeg: Double) {
-            for (i in 0..steps) {
-                val angle = Math.toRadians(startDeg + (endDeg - startDeg) * i / steps)
-                points.add(
-                    (cx + cos(angle).toFloat() * r) to (cy + sin(angle).toFloat() * r)
-                )
-            }
-        }
-        arc(x + r, y + r, 180.0, 270.0)
-        arc(x + w - r, y + r, 270.0, 360.0)
-        arc(x + w - r, y + h - r, 0.0, 90.0)
-        arc(x + r, y + h - r, 90.0, 180.0)
-        return points
-    }
-
-    private fun quad(x1: Float, y1: Float, x2: Float, y2: Float) {
-        GL11.glVertex2f(x1, y1)
-        GL11.glVertex2f(x1, y2)
-        GL11.glVertex2f(x2, y2)
-        GL11.glVertex2f(x2, y1)
-    }
-
-    private fun cornerFan(cx: Float, cy: Float, radius: Float, startDeg: Double, endDeg: Double) {
-        val segments = max(4, ceil(radius * 1.5f).toInt())
-        GL11.glBegin(GL11.GL_TRIANGLE_FAN)
-        GL11.glVertex2f(cx, cy)
-        for (i in segments downTo 0) {
-            val angle = Math.toRadians(startDeg + (endDeg - startDeg) * i / segments)
-            GL11.glVertex2f(
-                cx + cos(angle).toFloat() * radius,
-                cy + sin(angle).toFloat() * radius
-            )
-        }
-        GL11.glEnd()
+        canvas.outline(localVx(x), localVy(y), localLen(w), localLen(h), localLen(r), color, localLen(thickness))
     }
 
     private fun drawTextureSubrect(
         texture: ResourceLocation,
         x: Float, y: Float, w: Float, h: Float,
         u0: Float, v0: Float, u1: Float, v1: Float,
-        color: Int,
-        nearest: Boolean
+        color: Int
     ) {
-        if (w <= 0f || h <= 0f || ((color ushr 24) and 0xFF) <= 0) {
-            return
+        if (w <= 0f || h <= 0f || ((color ushr 24) and 0xFF) <= 0) return
+        val textureId = try {
+            mc.textureManager.bindTexture(texture)
+            mc.textureManager.getTexture(texture)?.glTextureId ?: 0
+        } catch (_: Throwable) {
+            0
         }
-        val hadTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D)
-        GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit)
-        mc.textureManager.bindTexture(texture)
-        GlStateManager.enableTexture2D()
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        val prevMin = runCatching {
-            GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER)
-        }.getOrDefault(GL11.GL_LINEAR)
-        val prevMag = runCatching {
-            GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER)
-        }.getOrDefault(GL11.GL_LINEAR)
-        val filter = if (nearest) GL11.GL_NEAREST else GL11.GL_LINEAR
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter)
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, filter)
-        val cr = ((color shr 16) and 0xFF) / 255f
-        val cg = ((color shr 8) and 0xFF) / 255f
-        val cb = (color and 0xFF) / 255f
-        val ca = ((color ushr 24) and 0xFF) / 255f
-        setColor(cr, cg, cb, ca)
-        try {
-            GL11.glBegin(GL11.GL_QUADS)
-            GL11.glTexCoord2f(u0, v0); GL11.glVertex2f(x, y)
-            GL11.glTexCoord2f(u0, v1); GL11.glVertex2f(x, y + h)
-            GL11.glTexCoord2f(u1, v1); GL11.glVertex2f(x + w, y + h)
-            GL11.glTexCoord2f(u1, v0); GL11.glVertex2f(x + w, y)
-            GL11.glEnd()
-        } finally {
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, prevMin)
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, prevMag)
-            resetColor()
-            restoreTexture(hadTexture)
-        }
+        if (textureId == 0) return
+        canvas.texture(localVx(x), localVy(y), localLen(w), localLen(h), 0f, u0, v0, u1, v1, textureId, color)
     }
 
-    private fun setColor(r: Float, g: Float, b: Float, a: Float) {
-        GL11.glColor4f(r, g, b, a)
-        GlStateManager.color(r, g, b, a)
-    }
-
-    private fun resetColor() {
-        GL11.glColor4f(1f, 1f, 1f, 1f)
-        GlStateManager.color(1f, 1f, 1f, 1f)
-    }
-
-    private fun restoreTexture(enabled: Boolean) {
-        if (enabled) {
-            GL11.glEnable(GL11.GL_TEXTURE_2D)
-            GlStateManager.enableTexture2D()
-        } else {
-            GL11.glDisable(GL11.GL_TEXTURE_2D)
-            GlStateManager.disableTexture2D()
+    private fun drawGlow(cx: Float, cy: Float, radius: Float, color: Int, alpha: Float) {
+        if (radius <= 0f || alpha <= 0f) return
+        val rgb = color and 0xFFFFFF
+        fun layer(r: Float, a: Float) {
+            if (r <= 0f || a <= 0f) return
+            val aByte = (a.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            canvas.circle(localVx(cx), localVy(cy), localLen(r), rgb or (aByte shl 24))
         }
+        layer(radius, alpha * 0.10f)
+        layer(radius * 0.72f, alpha * 0.16f)
+        layer(radius * 0.45f, alpha * 0.28f)
+        layer(radius * 0.22f, alpha * 0.50f)
     }
 
     private fun clearContent() {
@@ -1031,37 +863,28 @@ private class TargetHudParticles {
         }
     }
 
-    fun render(alphaScale: Float) {
-        if (particles.isEmpty() || alphaScale <= 0f) {
-            return
+    fun render(
+        alphaScale: Float,
+        drawCircle: (Float, Float, Float, Int) -> Unit,
+        drawGlow: (Float, Float, Float, Int, Float) -> Unit
+    ) {
+        if (particles.isEmpty() || alphaScale <= 0f) return
+        for (p in particles) {
+            val alpha = (p.alpha / 255f).coerceIn(0f, 1f)
+            if (alpha <= 0f) continue
+            drawCircle(
+                p.x + p.size / 2f, p.y + p.size / 2f, p.size / 2f,
+                withAlphaLocal(p.color, alpha * alphaScale)
+            )
         }
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT or GL11.GL_LIGHTING_BIT or GL11.GL_COLOR_BUFFER_BIT or GL11.GL_CURRENT_BIT)
-        try {
-            GL11.glEnable(GL11.GL_BLEND)
-            GL11.glDisable(GL11.GL_TEXTURE_2D)
-            GL11.glDisable(GL11.GL_LIGHTING)
-            GL11.glDisable(GL11.GL_CULL_FACE)
-            GL11.glShadeModel(GL11.GL_SMOOTH)
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
-            for (p in particles) {
-                val alpha = (p.alpha / 255f).coerceIn(0f, 1f)
-                if (alpha <= 0f) {
-                    continue
-                }
-                drawCircle(
-                    p.x + p.size / 2f, p.y + p.size / 2f, p.size / 2f,
-                    withAlphaLocal(p.color, alpha * alphaScale)
+        for (p in particles) {
+            val alpha = (p.alpha / 255f).coerceIn(0f, 1f) * alphaScale
+            if (alpha > 0f) {
+                drawGlow(
+                    p.x + p.size / 2f, p.y + p.size / 2f,
+                    p.size * GLOW_SCALE + GLOW_PAD, p.color, alpha * GLOW_STRENGTH
                 )
             }
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE)
-            for (p in particles) {
-                val alpha = (p.alpha / 255f).coerceIn(0f, 1f) * alphaScale
-                if (alpha > 0f) {
-                    glow(p.x + p.size / 2f, p.y + p.size / 2f, p.size * GLOW_SCALE + GLOW_PAD, p.color, alpha * GLOW_STRENGTH)
-                }
-            }
-        } finally {
-            GL11.glPopAttrib()
         }
     }
 
@@ -1083,88 +906,6 @@ private class TargetHudParticles {
         private const val GLOW_PAD = 2.2f
         private const val GLOW_STRENGTH = 0.40f
         private const val SEGMENTS = 14
-
-        fun halo(centerX: Float, centerY: Float, radius: Float, color: Int, alpha: Float) {
-            if (radius <= 0f || alpha <= 0f) {
-                return
-            }
-            GL11.glPushAttrib(
-                GL11.GL_ENABLE_BIT or GL11.GL_LIGHTING_BIT or GL11.GL_COLOR_BUFFER_BIT or GL11.GL_CURRENT_BIT
-            )
-            try {
-                GL11.glEnable(GL11.GL_BLEND)
-                GL11.glDisable(GL11.GL_TEXTURE_2D)
-                GL11.glDisable(GL11.GL_LIGHTING)
-                GL11.glDisable(GL11.GL_CULL_FACE)
-                GL11.glShadeModel(GL11.GL_SMOOTH)
-                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE)
-                glow(centerX, centerY, radius, color, alpha)
-            } finally {
-                GL11.glPopAttrib()
-            }
-        }
-
-        private fun glow(centerX: Float, centerY: Float, radius: Float, color: Int, alpha: Float) {
-            val r = ((color shr 16) and 0xFF) / 255f
-            val g = ((color shr 8) and 0xFF) / 255f
-            val b = (color and 0xFF) / 255f
-            val inner = radius * 0.30f
-            val middle = radius * 0.66f
-            val innerAlpha = alpha * 0.62f
-            val middleAlpha = alpha * 0.20f
-
-            GL11.glBegin(GL11.GL_TRIANGLE_FAN)
-            GL11.glColor4f(r, g, b, alpha)
-            GL11.glVertex2f(centerX, centerY)
-            for (i in 0..SEGMENTS) {
-                val angle = Math.PI * 2.0 * i / SEGMENTS
-                GL11.glColor4f(r, g, b, innerAlpha)
-                GL11.glVertex2f(
-                    centerX + cos(angle).toFloat() * inner,
-                    centerY + sin(angle).toFloat() * inner
-                )
-            }
-            GL11.glEnd()
-
-            ring(centerX, centerY, inner, middle, innerAlpha, middleAlpha, r, g, b)
-            ring(centerX, centerY, middle, radius, middleAlpha, 0f, r, g, b)
-            GL11.glColor4f(1f, 1f, 1f, 1f)
-        }
-
-        private fun ring(
-            centerX: Float, centerY: Float, from: Float, to: Float,
-            fromAlpha: Float, toAlpha: Float, r: Float, g: Float, b: Float
-        ) {
-            GL11.glBegin(GL11.GL_TRIANGLE_STRIP)
-            for (i in 0..SEGMENTS) {
-                val angle = Math.PI * 2.0 * i / SEGMENTS
-                val cs = cos(angle).toFloat()
-                val sn = sin(angle).toFloat()
-                GL11.glColor4f(r, g, b, fromAlpha)
-                GL11.glVertex2f(centerX + cs * from, centerY + sn * from)
-                GL11.glColor4f(r, g, b, toAlpha)
-                GL11.glVertex2f(centerX + cs * to, centerY + sn * to)
-            }
-            GL11.glEnd()
-        }
-
-        private fun drawCircle(cx: Float, cy: Float, radius: Float, color: Int) {
-            if (radius <= 0f || ((color ushr 24) and 0xFF) <= 0) {
-                return
-            }
-            val r = ((color shr 16) and 0xFF) / 255f
-            val g = ((color shr 8) and 0xFF) / 255f
-            val b = (color and 0xFF) / 255f
-            val a = ((color ushr 24) and 0xFF) / 255f
-            GL11.glColor4f(r, g, b, a)
-            GL11.glBegin(GL11.GL_TRIANGLE_FAN)
-            GL11.glVertex2f(cx, cy)
-            for (i in 0..SEGMENTS) {
-                val angle = Math.PI * 2.0 * i / SEGMENTS
-                GL11.glVertex2f(cx + cos(angle).toFloat() * radius, cy + sin(angle).toFloat() * radius)
-            }
-            GL11.glEnd()
-        }
 
         private fun withAlphaLocal(color: Int, alpha: Float): Int {
             val a = (alpha.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)

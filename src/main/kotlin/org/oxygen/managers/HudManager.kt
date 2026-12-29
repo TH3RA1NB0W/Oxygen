@@ -4,18 +4,21 @@ import net.minecraft.client.gui.ScaledResolution
 import org.oxygen.Oxygen
 import org.oxygen.annotations.EventTarget
 import org.oxygen.event.events.ClickMouseEvent
+import org.oxygen.event.events.KeyEvent
 import org.oxygen.event.events.RenderGuiEvent
 import org.oxygen.file.files.HudConfig
 import org.oxygen.graphics.effects.BlurEngine
 import org.oxygen.gui.hud.HudElement
 import org.oxygen.gui.hud.elements.KeyStrokesHudElement
+import org.oxygen.gui.hud.elements.ChestLootHudElement
+import org.oxygen.gui.hud.elements.IslandHudElement
 import org.oxygen.gui.hud.elements.LogoHudElement
 import org.oxygen.gui.hud.elements.ModuleListHudElement
 import org.oxygen.gui.hud.elements.NativeStatusHud
 import org.oxygen.gui.hud.elements.NotificationHudElement
 import org.oxygen.gui.hud.elements.PotionHudElement
-import org.oxygen.gui.hud.elements.ScaffoldBlocksHudElement
 import org.oxygen.gui.hud.elements.ScoreboardHudElement
+import org.oxygen.gui.hud.elements.TabGuiHudElement
 import org.oxygen.gui.hud.elements.TargetHudElement
 import org.oxygen.module.setting.Setting
 import org.oxygen.module.setting.SettingHost
@@ -95,8 +98,10 @@ object HudManager : SettingHost {
         addElement(LogoHudElement)
         addElement(ModuleListHudElement)
         addElement(PotionHudElement)
-        addElement(ScaffoldBlocksHudElement)
         addElement(NativeStatusHud)
+        addElement(TabGuiHudElement)
+        addElement(ChestLootHudElement)
+        addElement(IslandHudElement)
         defaultsRegistered = true
     }
 
@@ -159,6 +164,13 @@ object HudManager : SettingHost {
             if (element.visible) {
                 element.onClickMouse(event)
             }
+        }
+    }
+
+    @EventTarget
+    private fun onKey(event: KeyEvent) {
+        if (!editorOpen && TabGuiHudElement.visible) {
+            TabGuiHudElement.onKey(event)
         }
     }
 

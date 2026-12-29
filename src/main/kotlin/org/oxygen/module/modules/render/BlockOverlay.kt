@@ -8,9 +8,11 @@ import org.oxygen.event.events.Render2DEvent
 import org.oxygen.event.events.Render3DEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
+import org.oxygen.graphics.core.ColorUtil
+import org.oxygen.graphics.render2d.Canvas2D
 import org.oxygen.graphics.render3d.WorldRenderer3D
+import org.oxygen.gui.hud.HudSpace
 import org.oxygen.utils.render.ColorUtils
-import org.oxygen.utils.render.RenderUtil
 import net.minecraft.block.Block
 import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.util.AxisAlignedBB
@@ -42,6 +44,7 @@ class BlockOverlay : Module() {
     private val bounds = FloatArray(6)
     private var boundsPlaced = false
     private var lastFrameNanos = 0L
+    private val canvas = Canvas2D()
 
     override fun onEnable() = clear()
     override fun onDisable() = clear()
@@ -61,24 +64,33 @@ class BlockOverlay : Module() {
         if (!inGame) return
         if (!this.renderString || alpha <= 0.35f) return
         val pos = target ?: return
-        val fr = this.mc.fontRendererObj
         val block = this.mc.theWorld.getBlockState(pos).block
         val id = Block.getIdFromBlock(block)
-        val s = block.localizedName + " ID:" + id
-        val s2 = block.localizedName
-        val s3 = " ID:$id"
-        val res = ScaledResolution(this.mc)
-        val x = res.scaledWidth / 2 + 10
-        val y = res.scaledHeight / 2 + 2
-        RenderUtil.drawRect(
-            x.toFloat().toDouble(),
-            y.toFloat().toDouble(),
-            (x + fr.getStringWidth(s) + 5).toFloat().toDouble(),
-            (y + fr.FONT_HEIGHT + 0.5f).toDouble(),
-            RenderUtil.reAlpha(ColorUtils.BLACK.color, 0.7f * alpha)
-        )
-        fr.drawString(s2, (x + 2), (y) + 1, ColorUtils.WHITE.color)
-        fr.drawString(s3, x + fr.getStringWidth(s2) + 2, (y) + 1, ColorUtils.GREY.color)
+        val name = block.localizedName
+        val suffix = " ID:$id"
+        val sr = event?.sr ?: ScaledResolution(this.mc)
+        val x = sr.scaledWidth / 2 + 10f
+        val y = sr.scaledHeight / 2 + 2f
+        val space = HudSpace(sr)
+        val textPx = 18f
+        val textH = space.textHeight(textPx)
+        val nameW = space.textWidth(name, textPx)
+        val suffixW = space.textWidth(suffix, textPx)
+        val boxW = nameW + suffixW + 5f
+        val boxH = textH + 1f
+
+        canvas.begin(sr)
+        try {
+            canvas.rect(
+                space.vx(x), space.vy(y), space.vs(boxW), space.vs(boxH),
+                ColorUtil.withAlpha(ColorUtils.BLACK.color, 0.7f * alpha)
+            )
+            space.drawText(canvas, name, x + 2f, y + 1f, textPx, ColorUtils.WHITE.color)
+            space.drawText(canvas, suffix, x + 2f + nameW, y + 1f, textPx, ColorUtils.GREY.color)
+            canvas.flush()
+        } finally {
+            canvas.end()
+        }
     }
 
     @EventTarget

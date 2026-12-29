@@ -343,7 +343,7 @@ class OFontRenderer(
 
     private fun adjustColor(color: Int, shadow: Boolean): Int {
         var value = if (color == 553648127) 16777215 else color
-        if (value and -67108864 == 0) {
+        if ((value ushr 24) == 0) {
             value = value or -0x1000000
         }
         if (shadow) {

@@ -22,8 +22,11 @@ object ConfigManager {
     private const val ACTIVE_FILE = "active.txt"
     private const val MAX_NAME_LEN = 24
 
-    private val WINDOWS_RESERVED_NAMES = setOf("CON", "PRN", "AUX", "NUL") +
-        (1..9).map { "COM$it" } + (1..9).map { "LPT$it" }
+    private val WINDOWS_RESERVED_NAMES = buildSet {
+        addAll(setOf("CON", "PRN", "AUX", "NUL"))
+        (1..9).mapTo(this) { "COM$it" }
+        (1..9).mapTo(this) { "LPT$it" }
+    }
 
     data class ProfileStats(val moduleCount: Int, val fileCount: Int, val updatedAt: Long)
 

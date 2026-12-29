@@ -8,14 +8,13 @@ import net.minecraft.client.renderer.RenderHelper
 import net.minecraft.item.ItemStack
 import net.minecraftforge.client.event.RenderGameOverlayEvent
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent
-import org.lwjgl.opengl.GL11
-import org.oxygen.Oxygen
 import org.oxygen.event.events.Render2DEvent
 import org.oxygen.event.events.RenderGuiEvent
 import org.oxygen.graphics.compose.VirtualCanvas
 import org.oxygen.graphics.render2d.Canvas2D
 import org.oxygen.managers.HudManager
 import org.oxygen.gui.hud.HudElement
+import org.oxygen.gui.hud.HudSpace
 import org.oxygen.utils.MinecraftWrapper
 import org.oxygen.graphics.effects.BlurEngine
 import kotlin.math.ceil
@@ -135,9 +134,9 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
         val showArmor = armor > 0
         val armorY = statusY - ARMOR_GAP - ARMOR_H
 
-        val xpFont = Oxygen.fontmanager.font(10)
+        val space = HudSpace(sr)
         val levelText = player.experienceLevel.toString()
-        val chipW = max(20f, xpFont.getStringWidth(levelText) + 10f)
+        val chipW = max(20f, space.textWidth(levelText, 10f) + 10f)
         val chipX = (hx + (W - chipW) / 2f).roundToInt().toFloat()
 
         val useBlur = HudManager.blur && BlurEngine.isAvailable()
@@ -175,7 +174,7 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
         drawItemIcons(player, hx, hotbarY)
         drawDurabilityOverlays(sr, player, hx, hotbarY)
         drawTexts(
-            screenW, creative,
+            sr, screenW, creative,
             hx, hotbarY, statusY, armorY, armor, showArmor, chipX, chipY, chipW, levelText,
             labelTop - 18f,
             selectedStack.takeIf { highlightAlpha > 0f && it != null }, highlightAlpha
@@ -191,6 +190,7 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
     private fun drawBlur(x: Float, y: Float, w: Float, h: Float, radius: Float): Boolean = try {
         BlurEngine.panel(x, y, w, h)
             .round(radius)
+            .smooth()
             .tint(BG_BLUR)
             .noGlow()
             .draw()
@@ -269,6 +269,33 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
         }
     }
 
+    /** Hotbar items keep vanilla `RenderItem` model rendering (lighting, 3D item models, enchant glint). */
+    private fun drawItemIcons(player: EntityPlayerSP, hx: Float, hotbarY: Float) {
+        val oldZ = mc.renderItem.zLevel
+        GlStateManager.pushMatrix()
+        try {
+            RenderHelper.enableGUIStandardItemLighting()
+            GlStateManager.enableRescaleNormal()
+            GlStateManager.enableBlend()
+            GlStateManager.color(1f, 1f, 1f, 1f)
+            for (i in 0..8) {
+                val stack = player.inventory.mainInventory.getOrNull(i)
+                if (stack?.item == null) continue
+                val ix = (hx + SLOT_PAD + i * (SLOT + SLOT_GAP) + 2f).toInt()
+                val iy = (hotbarY + SLOT_PAD + 2f).toInt()
+                mc.renderItem.renderItemAndEffectIntoGUI(stack, ix, iy)
+            }
+        } finally {
+            mc.renderItem.zLevel = oldZ
+            GlStateManager.color(1f, 1f, 1f, 1f)
+            GlStateManager.disableRescaleNormal()
+            RenderHelper.disableStandardItemLighting()
+            GlStateManager.enableAlpha()
+            GlStateManager.enableBlend()
+            GlStateManager.popMatrix()
+        }
+    }
+
     private fun drawPanel(
         canvas: Canvas2D, t: VirtualCanvas.Transform, x: Float, y: Float, w: Float, h: Float, radius: Float, blurred: Boolean
     ) {
@@ -301,32 +328,6 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
             innerH / 2f / s,
             color
         )
-    }
-
-    private fun drawItemIcons(player: EntityPlayerSP, hx: Float, hotbarY: Float) {
-        val oldZ = mc.renderItem.zLevel
-        GlStateManager.pushMatrix()
-        try {
-            RenderHelper.enableGUIStandardItemLighting()
-            GlStateManager.enableRescaleNormal()
-            GlStateManager.enableBlend()
-            GlStateManager.color(1f, 1f, 1f, 1f)
-            for (i in 0..8) {
-                val stack = player.inventory.mainInventory.getOrNull(i)
-                if (stack == null || stack.item == null) continue
-                val ix = (hx + SLOT_PAD + i * (SLOT + SLOT_GAP) + 2f).toInt()
-                val iy = (hotbarY + SLOT_PAD + 2f).toInt()
-                mc.renderItem.renderItemAndEffectIntoGUI(stack, ix, iy)
-            }
-        } finally {
-            mc.renderItem.zLevel = oldZ
-            GlStateManager.color(1f, 1f, 1f, 1f)
-            GlStateManager.disableRescaleNormal()
-            RenderHelper.disableStandardItemLighting()
-            GlStateManager.enableAlpha()
-            GlStateManager.enableBlend()
-            GlStateManager.popMatrix()
-        }
     }
 
     private fun drawDurabilityOverlays(sr: ScaledResolution, player: EntityPlayerSP, hx: Float, hotbarY: Float) {
@@ -367,6 +368,7 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
     }
 
     private fun drawTexts(
+        sr: ScaledResolution,
         screenW: Float,
         creative: Boolean,
         hx: Float,
@@ -384,59 +386,59 @@ object NativeStatusHud : HudElement("status", "StatusHud", 0f, 0f, defaultVisibl
         highlightAlpha: Float
     ) {
         val player = MinecraftWrapper.player ?: return
-        val countFont = Oxygen.fontmanager.font(11)
-        val valueFont = Oxygen.fontmanager.font(9)
-        val levelFont = Oxygen.fontmanager.font(10)
-        val titleFont = Oxygen.fontmanager.font(15)
-        val hadDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST)
+        val space = HudSpace(sr)
+        val countPx = 11f
+        val valuePx = 9f
+        val levelPx = 10f
+        val titlePx = 15f
+        val countH = space.textHeight(countPx)
+        val valueH = space.textHeight(valuePx)
+        val levelH = space.textHeight(levelPx)
 
-        GlStateManager.disableDepth()
-        GlStateManager.enableBlend()
-        GlStateManager.color(1f, 1f, 1f, 1f)
-
-        for (i in 0..8) {
-            val stack = player.inventory.mainInventory.getOrNull(i) ?: continue
-            if (stack.stackSize <= 1) continue
-            val text = stack.stackSize.toString()
-            val slotX = hx + SLOT_PAD + i * (SLOT + SLOT_GAP)
-            val slotY = hotbarY + SLOT_PAD
-            val tx = slotX + SLOT - 2f - countFont.getStringWidth(text)
-            val ty = slotY + SLOT - countFont.getHeight() - 1f
-            countFont.drawStringWithShadow(text, tx, ty, SLOT_COUNT_COLOR)
-            GlStateManager.color(1f, 1f, 1f, 1f)
-        }
-
-        if (!creative) {
-            val hpText = ceil(player.health).toInt().coerceAtLeast(0).toString()
-            val hpX = hx + PILL_W - 5f - valueFont.getStringWidth(hpText)
-            val valueY = statusY + (PILL_H - valueFont.getHeight()) / 2f + 0.5f
-            valueFont.drawStringWithShadow(hpText, hpX, valueY, TEXT_COLOR)
-
-            val foodText = player.foodStats.foodLevel.toString()
-            val foodX = hx + PILL_W + PILL_GAP + PILL_W - 5f - valueFont.getStringWidth(foodText)
-            valueFont.drawStringWithShadow(foodText, foodX, valueY, TEXT_COLOR)
-            GlStateManager.color(1f, 1f, 1f, 1f)
-
-            if (showArmor) {
-                val armorText = armor.toString()
-                val armorX = hx + PILL_W - 5f - valueFont.getStringWidth(armorText)
-                val armorTextY = armorY + (ARMOR_H - valueFont.getHeight()) / 2f + 0.5f
-                valueFont.drawStringWithShadow(armorText, armorX, armorTextY, TEXT_COLOR)
-                GlStateManager.color(1f, 1f, 1f, 1f)
+        canvas.begin(sr)
+        try {
+            for (i in 0..8) {
+                val stack = player.inventory.mainInventory.getOrNull(i) ?: continue
+                if (stack.stackSize <= 1) continue
+                val text = stack.stackSize.toString()
+                val slotX = hx + SLOT_PAD + i * (SLOT + SLOT_GAP)
+                val slotY = hotbarY + SLOT_PAD
+                val tx = slotX + SLOT - 2f - space.textWidth(text, countPx)
+                val ty = slotY + SLOT - countH - 1f
+                space.drawText(canvas, text, tx, ty, countPx, SLOT_COUNT_COLOR, shadow = true)
             }
 
-            val lx = chipX + (chipW - levelFont.getStringWidth(levelText)) / 2f
-            val ly = chipY + (CHIP_H - levelFont.getHeight()) / 2f + 0.5f
-            levelFont.drawString(levelText, lx, ly, TEXT_COLOR)
-        }
+            if (!creative) {
+                val hpText = ceil(player.health).toInt().coerceAtLeast(0).toString()
+                val hpX = hx + PILL_W - 5f - space.textWidth(hpText, valuePx)
+                val valueY = statusY + (PILL_H - valueH) / 2f + 0.5f
+                space.drawText(canvas, hpText, hpX, valueY, valuePx, TEXT_COLOR, shadow = true)
 
-        if (highlightStack != null && highlightAlpha > 0f) {
-            val text = highlightStack.displayName
-            val tx = (screenW - titleFont.getStringWidth(text)) / 2f
-            val alpha = (highlightAlpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
-            titleFont.drawStringWithShadow(text, tx, labelY, (alpha shl 24) or 0xECECF1)
+                val foodText = player.foodStats.foodLevel.toString()
+                val foodX = hx + PILL_W + PILL_GAP + PILL_W - 5f - space.textWidth(foodText, valuePx)
+                space.drawText(canvas, foodText, foodX, valueY, valuePx, TEXT_COLOR, shadow = true)
+
+                if (showArmor) {
+                    val armorText = armor.toString()
+                    val armorX = hx + PILL_W - 5f - space.textWidth(armorText, valuePx)
+                    val armorTextY = armorY + (ARMOR_H - valueH) / 2f + 0.5f
+                    space.drawText(canvas, armorText, armorX, armorTextY, valuePx, TEXT_COLOR, shadow = true)
+                }
+
+                val lx = chipX + (chipW - space.textWidth(levelText, levelPx)) / 2f
+                val ly = chipY + (CHIP_H - levelH) / 2f + 0.5f
+                space.drawText(canvas, levelText, lx, ly, levelPx, TEXT_COLOR)
+            }
+
+            if (highlightStack != null && highlightAlpha > 0f) {
+                val text = highlightStack.displayName
+                val tx = (screenW - space.textWidth(text, titlePx)) / 2f
+                val alpha = (highlightAlpha.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+                space.drawText(canvas, text, tx, labelY, titlePx, (alpha shl 24) or 0xECECF1, shadow = true)
+            }
+            canvas.flush()
+        } finally {
+            canvas.end()
         }
-        GlStateManager.color(1f, 1f, 1f, 1f)
-        if (hadDepth) GlStateManager.enableDepth() else GlStateManager.disableDepth()
     }
 }

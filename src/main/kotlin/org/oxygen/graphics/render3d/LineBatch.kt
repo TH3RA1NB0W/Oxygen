@@ -108,4 +108,16 @@ class LineBatch {
         }
         return calls
     }
+
+    /** Deferred-shader variant of [drawPass]: line width/smoothing are applied, [drawMesh] issues the draw. */
+    internal fun drawPassWith(depthTest: Boolean, drawMesh: (MeshBuilder, Float) -> Boolean): Int {
+        var calls = 0
+        for (b in buckets) {
+            if (b.depthTest != depthTest || b.segments == 0) continue
+            GL11.glLineWidth(b.width)
+            GL11.glEnable(GL11.GL_LINE_SMOOTH)
+            if (drawMesh(b.mesh, b.width)) calls++
+        }
+        return calls
+    }
 }

@@ -13,5 +13,6 @@ public class MixinMovementInputFromOptions {
     @Inject(method = "updatePlayerMoveState", at = @At("RETURN"))
     private void oxygen$remapMovementInput(CallbackInfo callbackInfo) {
         RotationManager.remapMovementInput();
+        org.oxygen.module.modules.combat.Velocity.onMovementInput((net.minecraft.util.MovementInput) (Object) this);
     }
 }

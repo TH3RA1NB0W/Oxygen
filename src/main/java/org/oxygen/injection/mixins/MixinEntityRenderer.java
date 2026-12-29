@@ -1,6 +1,7 @@
 package org.oxygen.injection.mixins;
 
 import org.oxygen.event.events.Render3DEvent;
+import org.oxygen.event.events.RenderFrameEvent;
 import org.oxygen.graphics.render3d.WorldRenderer3D;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Final;
@@ -38,6 +39,11 @@ public abstract class MixinEntityRenderer {
 	@Shadow
 	private void orientCamera(float partialTicks) {}
 
+	@Inject(method = "updateCameraAndRender", at = {@At("HEAD")})
+	private void oxygen$renderFrame(float partialTicks, long nanoTime, CallbackInfo callbackInfo) {
+		new RenderFrameEvent(partialTicks).call();
+	}
+
 	@Inject(method = "renderWorldPass", at = {@At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;disableFog()V", shift = At.Shift.AFTER) })
 	private void eventRender3D(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
 		WorldRenderer3D.beginWorld(partialTicks);
@@ -47,6 +53,25 @@ public abstract class MixinEntityRenderer {
 			WorldRenderer3D.endWorld();
 		}
 		GL11.glColor3f(1.0F, 1.0F, 1.0F);
+	}
+
+	/**
+	 * OptiFine shaderpacks only: flush deferred 3D overlays after the shaderpack's final composite
+	 * (main framebuffer, ProgramNone, full-display viewport). Skipped when OptiFine is absent.
+	 */
+	@Inject(
+		method = "renderWorldPass",
+		at = {@At(value = "INVOKE", target = "Lnet/optifine/shaders/Shaders;endRender()V", shift = At.Shift.AFTER)},
+		require = 0
+	)
+	private void oxygen$flushDeferredAfterShaders(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
+		WorldRenderer3D.flushDeferred();
+	}
+
+	/** Safety net: flushes anything still pending if the OptiFine-specific hook above did not run. */
+	@Inject(method = "updateCameraAndRender", at = {@At("RETURN")})
+	private void oxygen$flushDeferredFallback(float partialTicks, long nanoTime, CallbackInfo callbackInfo) {
+		WorldRenderer3D.flushDeferred();
 	}
 
 }

@@ -1,16 +1,14 @@
 package org.oxygen.utils.keystrokes
 
-import org.oxygen.gui.hud.elements.KeyStrokesHudElement
-import net.minecraft.client.gui.Gui
-
+/** Animation state for a rendered keystroke key / mouse button; drawing lives in the HUD element. */
 abstract class KeyStrokeButton(
     protected val xOffset: Int,
     protected val yOffset: Int
 ) {
 
-    protected abstract val name: String
+    abstract val name: String
 
-    protected abstract val pressed: Boolean
+    abstract val pressed: Boolean
 
     protected open val width: Int get() = 22
     protected open val height: Int get() = 22
@@ -23,11 +21,12 @@ abstract class KeyStrokeButton(
     private var wasPressed: Boolean? = null
     private var lastPress = 0L
 
-    private var background = 0
+    var background: Int = 0
+        private set
 
     private var textBrightness = 1.0
 
-    protected fun updateAnimation() {
+    fun updateAnimation() {
         val down = pressed
         val now = System.currentTimeMillis()
         val previous = wasPressed
@@ -50,33 +49,7 @@ abstract class KeyStrokeButton(
         }
     }
 
-    protected fun drawBox(x: Int, y: Int, rainbow: Int) {
-        val left = x + xOffset
-        val top = y + yOffset
-        if (KeyStrokesHudElement.backgroundRainbow) {
-            Gui.drawRect(left, top, left + width, top + height, rainbow)
-        }
-        val level = background
-        Gui.drawRect(
-            left, top, left + width, top + height,
-            BG_ALPHA or (level shl 16) or (level shl 8) or level
-        )
-    }
-
-    protected fun drawOutline(x: Int, y: Int, rainbow: Int) {
-        if (!KeyStrokesHudElement.rect) {
-            return
-        }
-        val color = if (KeyStrokesHudElement.rectRainbow) rainbow else OPAQUE_WHITE
-        val left = x + xOffset
-        val top = y + yOffset
-        Gui.drawRect(left, top, left + width, top + 1, color)
-        Gui.drawRect(left, top, left + 1, top + height, color)
-        Gui.drawRect(left, top + height - 1, left + width, top + height, color)
-        Gui.drawRect(left + width - 1, top, left + width, top + height, color)
-    }
-
-    protected fun dimText(color: Int): Int {
+    fun dimText(color: Int): Int {
         val brightness = textBrightness
         val red = ((color shr 16 and 0xFF) * brightness).toInt()
         val green = ((color shr 8 and 0xFF) * brightness).toInt()
@@ -86,15 +59,8 @@ abstract class KeyStrokeButton(
 
     private companion object {
         const val COLOR_PER_MS = 2L
-
         const val TEXT_FADE_MS = 20.0
-
         const val SETTLE_MS = 300L
-
-        const val BG_ALPHA = 0x78000000
-
-        const val OPAQUE_WHITE = 0xFFFFFF
-
         const val OPAQUE_ALPHA = -0x1000000
     }
 }

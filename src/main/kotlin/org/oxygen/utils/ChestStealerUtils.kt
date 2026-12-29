@@ -51,6 +51,20 @@ object ChestStealerUtils {
         return true
     }
 
+    /** Slots the stealer currently intends to take (smart filter + inventory room), in visit order. */
+    fun plannedSlots(container: ContainerChest): List<Int> {
+        val smart = isSmartMode()
+        val lower = container.lowerChestInventory
+        val slots = ArrayList<Int>()
+        for (i in 0 until lower.sizeInventory) {
+            val stack = lower.getStackInSlot(i) ?: continue
+            if (smart && !ItemNeeds.isNeeded(stack)) continue
+            if (!canFit(stack)) continue
+            slots.add(i)
+        }
+        return slots
+    }
+
     fun hasNeeded(container: ContainerChest): Boolean {
         val smart = isSmartMode()
         for (i in 0 until container.lowerChestInventory.sizeInventory) {

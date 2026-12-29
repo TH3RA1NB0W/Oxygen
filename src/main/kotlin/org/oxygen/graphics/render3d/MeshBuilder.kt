@@ -9,7 +9,7 @@ import org.lwjgl.opengl.GL11
  * Vertices accumulate in a flat float array and are uploaded in a single `Tessellator.draw()` per flush.
  * GL state must be prepared by [WorldRenderer3D].
  */
-class MeshBuilder(private val mode: Int = GL11.GL_LINES) {
+class MeshBuilder(val mode: Int = GL11.GL_LINES) {
 
     companion object {
         const val STRIDE = 7 // x, y, z, r, g, b, a
@@ -23,6 +23,9 @@ class MeshBuilder(private val mode: Int = GL11.GL_LINES) {
     val vertexCount: Int get() = count
     val isEmpty: Boolean get() = count == 0
     val byteCount: Long get() = count.toLong() * BYTES_PER_VERTEX
+
+    /** Backing interleaved vertex array (`x, y, z, r, g, b, a` per vertex), read by [Overlay3DShader]. */
+    internal val rawData: FloatArray get() = data
 
     fun clear() {
         count = 0

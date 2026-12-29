@@ -25,6 +25,7 @@
     "MixinGuiChat",
     "MixinGuiContainer",
     "MixinGuiIngameForge",
+    "MixinGuiPlayerTabOverlay",
     "MixinGuiScreen",
     "MixinInventoryPlayer",
     "MixinItemRenderer",
@@ -37,8 +38,6 @@
     "MixinSplashProgress",
     "MixinSplashRenderer",
     "MixinTextureManager",
-    "MixinTileEntityChestRenderer",
-    "MixinTileEntityEnderChestRenderer",
     "MixinVisGraph",
     "MixinWorldRenderer"
   ]

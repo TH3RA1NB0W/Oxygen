@@ -7,6 +7,7 @@ import org.oxygen.event.events.ChatEvent;
 import org.oxygen.gui.chat.ChatAnim;
 import org.oxygen.graphics.compose.VirtualCanvas;
 import org.oxygen.graphics.render2d.Canvas2D;
+import org.oxygen.gui.hud.HudSpace;
 import org.oxygen.managers.HudManager;
 import org.oxygen.module.modules.render.BetterChat;
 import org.oxygen.graphics.effects.BlurEngine;
@@ -50,6 +51,8 @@ public abstract class MixinGuiNewChat extends Gui {
 
     @Unique
     private final Canvas2D oxygen$chatCanvas = new Canvas2D();
+    @Unique
+    private final Canvas2D oxygen$chatTextCanvas = new Canvas2D();
     @Unique
     private final ChatAnim oxygen$chatVisAnim = new ChatAnim();
     @Unique
@@ -144,6 +147,7 @@ public abstract class MixinGuiNewChat extends Gui {
                 this.mc.entityRenderer.setupOverlayRendering();
                 blurred = BlurEngine.panel(gx, gy, gw, gh)
                         .round(radius)
+                        .smooth(true)
                         .tint(argb)
                         .noGlow()
                         .draw();
@@ -223,14 +227,18 @@ public abstract class MixinGuiNewChat extends Gui {
         return sb.toString();
     }
 
-	/**
-     * @author Rainbow
-     * @reason
-     */
-	@Overwrite
-	public void drawChat(int p_146230_1_) {
+    @Inject(method = "drawChat", at = @At("HEAD"), cancellable = true)
+    private void oxygen$drawBetterChat(int updateCounter, CallbackInfo ci) {
         final BetterChat chat = oxygen$betterChat();
+        if (chat == null) {
+            return;
+        }
+        oxygen$drawBetterChat(chat, updateCounter);
+        ci.cancel();
+    }
 
+    @Unique
+    private void oxygen$drawBetterChat(BetterChat chat, int p_146230_1_) {
         if (this.mc.gameSettings.chatVisibility == EntityPlayer.EnumChatVisibility.HIDDEN) {
             return;
         }
@@ -246,7 +254,7 @@ public abstract class MixinGuiNewChat extends Gui {
 
         float f1 = this.getChatScale();
         int l = MathHelper.ceiling_float_int((float) this.getChatWidth() / f1);
-        boolean roundedChat = chat != null && chat.getChatFont() && chat.getChatRect();
+        boolean roundedChat = chat.getChatRect();
         if (!roundedChat) {
             oxygen$resetChatAnim();
         }
@@ -256,19 +264,60 @@ public abstract class MixinGuiNewChat extends Gui {
             slideLocal = oxygen$prepareChatPanel(p_146230_1_, i, flag, f, f1, l);
         }
 
+        float originX = 2.0F;
+        float originY;
+        if (roundedChat) {
+            originY = new ScaledResolution(this.mc).getScaledHeight() - 48.0F + 20.0F + slideLocal * f1;
+        } else {
+            originY = 20.0F;
+        }
+        ScaledResolution chatSr = new ScaledResolution(this.mc);
+        HudSpace space = new HudSpace(chatSr);
+        float textVis = roundedChat ? oxygen$chatVisAnim.getValue() : 1.0F;
+
+        // Scrollbar (Canvas2D shapes) is flushed before the SLUG text pass.
+        if (flag) {
+            int k2 = 9; // vanilla FONT_HEIGHT; chat rows are laid out at 9 GUI px regardless of the renderer
+            int l2 = k * k2 + k;
+            int i3 = j * k2 + j;
+            int j3 = this.scrollPos * i3 / k;
+            int k1 = i3 * i3 / l2;
+
+            if (l2 != i3) {
+                int k3 = j3 > 0 ? 170 : 96;
+                int l3 = this.isScrolled ? 13382451 : 3355562;
+                float barX = originX - 3.0F * f1;
+                float barY = originY - j3 * f1;
+                float barH = k1 * f1;
+                oxygen$chatTextCanvas.begin(chatSr);
+                try {
+                    oxygen$chatTextCanvas.rect(
+                        space.vx(barX), space.vy(barY), space.vs(2.0F * f1), space.vs(barH),
+                        l3 + (k3 << 24)
+                    );
+                    oxygen$chatTextCanvas.rect(
+                        space.vx(barX + 2.0F * f1), space.vy(barY), space.vs(f1), space.vs(barH),
+                        13421772 + (k3 << 24)
+                    );
+                    oxygen$chatTextCanvas.flush();
+                } finally {
+                    oxygen$chatTextCanvas.end();
+                }
+            }
+        }
+
+        // Chat lines are drawn through SLUG's own font renderer: Canvas2D.Text is skipped here because
+        // text queued after the chat panel pass was not appearing in GUI screen / overlay rendering.
         GlStateManager.pushMatrix();
         try {
             if (roundedChat) {
                 this.mc.entityRenderer.setupOverlayRendering();
-                double baseGuiY = new ScaledResolution(this.mc).getScaledHeight() - 48.0D + 20.0D;
-                GlStateManager.translate(2.0F, (float) baseGuiY + slideLocal * f1, 0.0F);
-                GlStateManager.scale(f1, f1, 1.0F);
+                GlStateManager.translate(2.0F, originY, 0.0F);
             } else {
                 GlStateManager.translate(2.0F, 20.0F, 0.0F);
-                GlStateManager.scale(f1, f1, 1.0F);
             }
-
-            float textVis = roundedChat ? oxygen$chatVisAnim.getValue() : 1.0F;
+            GlStateManager.scale(f1, f1, 1.0F);
+            GlStateManager.enableBlend();
             for (int i1 = 0; i1 + this.scrollPos < this.drawnChatLines.size() && i1 < i; ++i1) {
                 ChatLine chatline = this.drawnChatLines.get(i1 + this.scrollPos);
 
@@ -295,34 +344,24 @@ public abstract class MixinGuiNewChat extends Gui {
                             if (roundedChat && textAlpha <= 3) {
                                 continue;
                             }
-                            int i2 = 0;
                             int j2 = -i1 * 9;
+                            float lineShift = 0.0F;
+                            if (chat != null && chat.getChatAnim() && !flag) {
+                                if (j1 <= 20) {
+                                    lineShift += (float) (-(l + 4) * easeInQuart(1.0 - ((j1 + mc.timer.renderPartialTicks) / 20.0)));
+                                }
+                                if (j1 >= 180) {
+                                    lineShift += (float) (-(l + 4) * easeInQuart(((j1 + mc.timer.renderPartialTicks) - 180.0) / 20.0));
+                                }
+                            }
 
+                            String s = chatline.getChatComponent().getFormattedText();
                             GlStateManager.pushMatrix();
                             try {
-                                if (chat != null && chat.getChatAnim() && !flag) {
-                                    if (j1 <= 20) {
-                                        GL11.glTranslatef((float) (-(l + 4) * easeInQuart(1 - ((j1 + mc.timer.renderPartialTicks) / 20.0))), 0F, 0F);
-                                    }
-                                    if (j1 >= 180) {
-                                        GL11.glTranslatef((float) (-(l + 4) * easeInQuart(((j1 + mc.timer.renderPartialTicks) - 180) / 20.0)), 0F, 0F);
-                                    }
-                                }
-
-                                if (chat != null && chat.getChatRect() && !roundedChat) {
-                                    Gui.drawRect(i2, j2 - 9, i2 + l + 4, j2, l1 / 2 << 24);
-                                }
-
-                                String s = chatline.getChatComponent().getFormattedText();
-
-                                GlStateManager.enableBlend();
-                                if (chat != null && chat.getChatFont()) {
-                                    Oxygen.INSTANCE.fontmanager.font(18).drawStringWithShadow(s, i2, j2 - 7.5f, 16777215 + (textAlpha << 24));
-                                } else {
-                                    this.mc.fontRendererObj.drawStringWithShadow(s, (float) i2, (float) (j2 - 8), 16777215 + (textAlpha << 24));
-                                }
-                                GlStateManager.disableAlpha();
-                                GlStateManager.disableBlend();
+                                if (lineShift != 0.0F) GlStateManager.translate(lineShift, 0.0F, 0.0F);
+                                Oxygen.fontmanager.font(18).drawStringWithShadow(
+                                    s, 0.0F, j2 - 7.5f, 0xFFFFFF | (textAlpha << 24)
+                                );
                             } finally {
                                 GlStateManager.popMatrix();
                             }
@@ -330,24 +369,9 @@ public abstract class MixinGuiNewChat extends Gui {
                     }
                 }
             }
-
-            if (flag) {
-                int k2 = this.mc.fontRendererObj.FONT_HEIGHT;
-                GlStateManager.translate(-3.0F, 0.0F, 0.0F);
-                int l2 = k * k2 + k;
-                int i3 = j * k2 + j;
-                int j3 = this.scrollPos * i3 / k;
-                int k1 = i3 * i3 / l2;
-
-                if (l2 != i3) {
-                    int k3 = j3 > 0 ? 170 : 96;
-                    int l3 = this.isScrolled ? 13382451 : 3355562;
-                    Gui.drawRect(0, -j3, 2, -j3 - k1, l3 + (k3 << 24));
-                    Gui.drawRect(2, -j3, 1, -j3 - k1, 13421772 + (k3 << 24));
-                }
-            }
         } finally {
             GlStateManager.popMatrix();
+            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 

@@ -205,16 +205,30 @@ class Nametags : Module() {
         for (i in text.indices) {
             if (text[i] == SECTION_CHAR && i + 1 < text.length) {
                 val oneMore = Character.toLowerCase(text[i + 1])
-                val colorCode = "0123456789abcdefklmnorg".indexOf(oneMore)
-                if (colorCode in 0 until 16) {
-                    try {
-                        color = mc.fontRendererObj.getColorCode(oneMore)
-                    } catch (_: ArrayIndexOutOfBoundsException) {
-                    }
+                val code = "0123456789abcdefklmnorg".indexOf(oneMore)
+                if (code in 0 until 16) {
+                    color = chatColorCode(code)
                 }
             }
         }
         return color
+    }
+
+    /** Same 0..15 sRGB table as `FontRenderer.colorCode`, kept local so rendering never touches the vanilla font. */
+    private fun chatColorCode(code: Int): Int {
+        var r = (code shr 2 and 1) * 170
+        var g = (code shr 1 and 1) * 170
+        var b = (code and 1) * 170
+        if (code == 6) r += 85
+        if (mc.gameSettings.anaglyph) {
+            val nr = (r * 30 + g * 59 + b * 11) / 100
+            val ng = (r * 30 + g * 70) / 100
+            val nb = (r * 30 + b * 70) / 100
+            r = nr
+            g = ng
+            b = nb
+        }
+        return ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
     }
 
     private fun enchantLines(stack: ItemStack): List<String> {

@@ -44,6 +44,10 @@ object OutlineRenderer {
         keepTexture: Boolean = false,
         body: Runnable
     ) {
+        // OptiFine's shadow pass binds `sfb` (depth-only); never run stencil outline passes there.
+        if (org.oxygen.graphics.compat.OptifineShaders.isShadowPass()) {
+            return
+        }
         if (!ensureStencilBuffer()) {
             return
         }
@@ -92,6 +96,9 @@ object OutlineRenderer {
 
     @JvmStatic
     fun glow(color: Int, body: Runnable) {
+        if (org.oxygen.graphics.compat.OptifineShaders.isShadowPass()) {
+            return
+        }
         if (!ensureStencilBuffer()) {
             return
         }
@@ -152,6 +159,9 @@ object OutlineRenderer {
         crispWidth: Float = 1f,
         body: Runnable
     ) {
+        if (org.oxygen.graphics.compat.OptifineShaders.isShadowPass()) {
+            return
+        }
         if (!ensureStencilBuffer()) {
             return
         }
@@ -306,10 +316,20 @@ object OutlineRenderer {
         syncStateCache()
     }
 
-    /** Attaches a combined 24/8 depth-stencil renderbuffer to Minecraft's main framebuffer once. */
+    /**
+     * Attaches a combined 24/8 depth-stencil renderbuffer to Minecraft's main framebuffer once.
+     * The main framebuffer is bound explicitly and the previous binding restored, so the attachment
+     * can never land on another FBO (e.g. OptiFine's shadow FBO while tile entities render there).
+     */
     private fun ensureStencilBuffer(): Boolean {
         val fbo = mc.framebuffer ?: return false
         if (fbo.depthBuffer > -1) {
+            val prevBuf = org.lwjgl.BufferUtils.createIntBuffer(16)
+            prevBuf.clear()
+            GL11.glGetInteger(EXTFramebufferObject.GL_FRAMEBUFFER_BINDING_EXT, prevBuf)
+            val prevFbo = prevBuf.get(0)
+            val target = if (fbo.framebufferObject >= 0) fbo.framebufferObject else 0
+            OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, target)
             try {
                 EXTFramebufferObject.glDeleteRenderbuffersEXT(fbo.depthBuffer)
                 val stencilDepthId = EXTFramebufferObject.glGenRenderbuffersEXT()
@@ -323,6 +343,8 @@ object OutlineRenderer {
             } catch (t: Throwable) {
                 Oxygen.logger.error("[Outline] 模板缓冲初始化失败", t)
                 return false
+            } finally {
+                OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, prevFbo)
             }
         }
         return true

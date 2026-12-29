@@ -43,9 +43,9 @@ class Xray : Module() {
             onChanged = { markDirty() }
         )
 
-    private val showWater by booleanSetting("Water", false, onChanged = { markDirty() })
+    private val showWater by booleanSetting("Water", true, onChanged = { markDirty() })
 
-    private val showLava by booleanSetting("Lava", false, onChanged = { markDirty() })
+    private val showLava by booleanSetting("Lava", true, onChanged = { markDirty() })
 
     @Volatile
     private var targetBlocks: Set<Block> = emptySet()

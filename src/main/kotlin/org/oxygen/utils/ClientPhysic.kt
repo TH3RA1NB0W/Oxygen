@@ -10,7 +10,6 @@ import net.minecraft.entity.Entity
 import net.minecraft.entity.item.EntityItem
 import net.minecraft.item.ItemStack
 import net.minecraft.util.BlockPos
-import org.lwjgl.opengl.GL11
 import java.util.Random
 import kotlin.math.abs
 
@@ -101,8 +100,8 @@ object ClientPhysic {
             }
         }
 
-        GL11.glRotatef(item.rotationYaw, 0f, 1f, 0f)
-        GL11.glRotatef(item.rotationPitch + 90f, 1f, 0f, 0f)
+        GlStateManager.rotate(item.rotationYaw, 0f, 1f, 0f)
+        GlStateManager.rotate(item.rotationPitch + 90f, 1f, 0f, 0f)
 
         for (layer in 0 until layers) {
             if (model.isAmbientOcclusion) {

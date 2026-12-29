@@ -15,12 +15,24 @@ import org.lwjgl.opengl.GL14
 import org.lwjgl.opengl.GL20
 import org.lwjgl.opengl.GL30
 import org.oxygen.graphics.shaders.GlowShader
+import java.nio.FloatBuffer
 
 object GlowEspRenderer {
 
     private val mc: Minecraft get() = Minecraft.getMinecraft()
 
     private const val GL_CLAMP_TO_EDGE = 33071
+
+    /**
+     * One mask silhouette body (e.g. a chest model). [modelView]/[projection] carry the transform
+     * captured at submission time, so the body can be rendered later in a deferred pass; null uses
+     * the currently active fixed-function matrices.
+     */
+    class MaskSource(
+        val body: Runnable,
+        val modelView: FloatBuffer? = null,
+        val projection: FloatBuffer? = null
+    )
 
     private var mask: Framebuffer? = null
     private var unavailable = false
@@ -69,6 +81,109 @@ object GlowEspRenderer {
             return false
         } finally {
             state.restore()
+        }
+    }
+
+    /** Renders arbitrary silhouette bodies (with captured matrices) into the glow mask and composites once. */
+    @JvmStatic
+    fun renderGlowModels(
+        sources: List<MaskSource>,
+        rgb: Int,
+        radius: Float,
+        opacity: Float
+    ): Boolean {
+        if (!isAvailable() || sources.isEmpty()) return false
+        val w = mc.displayWidth
+        val h = mc.displayHeight
+        if (w <= 0 || h <= 0) return false
+
+        val state = SavedState.capture()
+        try {
+            if (!ensureReady(w, h)) {
+                return false
+            }
+
+            captureMaskSources(sources, w, h)
+
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, state.framebuffer)
+            GL11.glViewport(
+                state.viewport[0], state.viewport[1],
+                state.viewport[2], state.viewport[3]
+            )
+
+            val scaledW = ScaledResolution(mc).scaledWidth.coerceAtLeast(1)
+            val scale = w.toFloat() / scaledW.toFloat()
+            composite(rgb, radius * scale, opacity.coerceIn(0f, 1f), w, h)
+            return true
+        } catch (t: Throwable) {
+            Oxygen.logger.error("[GlowESP] 模型外发光渲染失败，已停用", t)
+            unavailable = true
+            releaseResources()
+            return false
+        } finally {
+            state.restore()
+        }
+    }
+
+    private fun captureMaskSources(sources: List<MaskSource>, w: Int, h: Int) {
+        val fb = mask!!
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fb.framebufferObject)
+        GL11.glViewport(0, 0, w, h)
+        GL11.glDisable(GL11.GL_SCISSOR_TEST)
+        GlStateManager.colorMask(true, true, true, true)
+        GlStateManager.clearColor(0f, 0f, 0f, 0f)
+        GlStateManager.clear(GL11.GL_COLOR_BUFFER_BIT)
+
+        try {
+            GlStateManager.disableDepth()
+            GlStateManager.disableBlend()
+            GlStateManager.disableLighting()
+            GlStateManager.disableAlpha()
+            GlStateManager.disableCull()
+            GlStateManager.depthMask(false)
+            GlStateManager.setActiveTexture(OpenGlHelper.lightmapTexUnit)
+            GlStateManager.disableTexture2D()
+            GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit)
+            GlStateManager.disableTexture2D()
+            GlStateManager.color(1f, 1f, 1f, 1f)
+
+            for (source in sources) {
+                drawMaskSource(source)
+            }
+        } finally {
+            GlStateManager.color(1f, 1f, 1f, 1f)
+        }
+
+        if (!maskChecked) {
+            maskChecked = true
+            diagnoseMask(w, h)
+        }
+    }
+
+    private fun drawMaskSource(source: MaskSource) {
+        val mv = source.modelView
+        val proj = source.projection
+        if (mv == null || proj == null) {
+            source.body.run()
+            return
+        }
+        val prevMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE)
+        try {
+            GL11.glMatrixMode(GL11.GL_PROJECTION)
+            GL11.glPushMatrix()
+            proj.position(0)
+            GL11.glLoadMatrix(proj)
+            GL11.glMatrixMode(GL11.GL_MODELVIEW)
+            GL11.glPushMatrix()
+            mv.position(0)
+            GL11.glLoadMatrix(mv)
+            source.body.run()
+        } finally {
+            GL11.glMatrixMode(GL11.GL_PROJECTION)
+            GL11.glPopMatrix()
+            GL11.glMatrixMode(GL11.GL_MODELVIEW)
+            GL11.glPopMatrix()
+            GL11.glMatrixMode(prevMode)
         }
     }
 

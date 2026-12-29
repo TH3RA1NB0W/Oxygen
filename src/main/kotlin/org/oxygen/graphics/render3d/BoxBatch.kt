@@ -45,4 +45,10 @@ class BoxBatch {
         (if (depthTest) depthMesh else noDepthMesh).draw()
         return 1
     }
+
+    /** Mesh for the deferred shader path, or null when this depth group is empty. */
+    internal fun mesh(depthTest: Boolean): MeshBuilder? {
+        if (boxes(depthTest) == 0) return null
+        return if (depthTest) depthMesh else noDepthMesh
+    }
 }

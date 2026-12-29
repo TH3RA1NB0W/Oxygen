@@ -94,9 +94,12 @@ object WorldToScreen {
 
         val ndcX = clipX * invW
         val ndcY = clipY * invW
-        val px = viewport[0] + (ndcX * 0.5f + 0.5f) * viewport[2]
-        val pyBottomUp = viewport[1] + (ndcY * 0.5f + 0.5f) * viewport[3]
-        val pyTopDown = displayH - pyBottomUp
+        // Map NDC straight to display pixels so OptiFine's renderWidth/renderHeight dfb viewport
+        // (which can be smaller than displayWidth/Height) still yields correct screen coordinates.
+        val nx = ndcX * 0.5f + 0.5f
+        val ny = ndcY * 0.5f + 0.5f
+        val px = nx * displayW
+        val pyTopDown = (1f - ny) * displayH
 
         out[0] = px / scaledToDisplayX
         out[1] = pyTopDown / scaledToDisplayY

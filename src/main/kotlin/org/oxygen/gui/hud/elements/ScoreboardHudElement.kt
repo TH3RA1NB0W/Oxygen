@@ -7,9 +7,9 @@ import org.oxygen.graphics.compose.VirtualCanvas
 import org.oxygen.graphics.render2d.Canvas2D
 import org.oxygen.graphics.effects.BlurEngine
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.scoreboard.ScorePlayerTeam
 import org.oxygen.gui.hud.HudElement
+import org.oxygen.gui.hud.HudSpace
 import java.awt.Color
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -83,7 +83,7 @@ object ScoreboardHudElement : HudElement("scoreboard", "Scoreboard", 0f, 0f, def
         }
 
         drawPanel(sr, frame, w, h)
-        drawTexts(frame)
+        drawTexts(sr, frame)
         return true
     }
 
@@ -170,6 +170,7 @@ object ScoreboardHudElement : HudElement("scoreboard", "Scoreboard", 0f, 0f, def
         if (backgroundBlur && BlurEngine.isAvailable()) {
             val panel = BlurEngine.panel(x, y, w, h)
                 .round(radius)
+                .smooth()
                 .tint(backgroundColor)
             if (dropShadow) {
                 val sc = shadowColor
@@ -231,36 +232,31 @@ object ScoreboardHudElement : HudElement("scoreboard", "Scoreboard", 0f, 0f, def
         }
     }
 
-    private fun drawTexts(frame: Frame) {
-        val titleFont = Oxygen.fontmanager.font(frame.titleFontSize)
-        val entryFont = Oxygen.fontmanager.font(frame.entryFontSize)
+    private fun drawTexts(sr: ScaledResolution, frame: Frame) {
+        val space = HudSpace(sr)
         val s = frame.scale
         val padX = PADDING_X * s
         val padY = PADDING_Y * s
         val headerGap = HEADER_GAP * s
         val entryGap = ENTRY_GAP * s
 
-        GlStateManager.pushMatrix()
+        canvas.begin(sr)
         try {
-            GlStateManager.translate(x, y, 0f)
-
             val titleX = (frame.width - frame.titleWidth) / 2f
-            titleFont.drawString(frame.title, titleX, padY, 0xFFFFFFFF.toInt())
+            space.drawText(canvas, frame.title, x + titleX, y + padY, frame.titleFontSize.toFloat(), 0xFFFFFFFF.toInt())
 
             var rowY = padY + frame.titleHeight + headerGap
             for (row in frame.rows) {
-                entryFont.drawString(row.name, padX, rowY, 0xFFFFFFFF.toInt())
-                entryFont.drawString(
-                    row.score,
-                    frame.width - padX - row.scoreWidth,
-                    rowY,
-                    SCORE_COLOR
+                space.drawText(canvas, row.name, x + padX, y + rowY, frame.entryFontSize.toFloat(), 0xFFFFFFFF.toInt())
+                space.drawText(
+                    canvas, row.score, x + frame.width - padX - row.scoreWidth, y + rowY,
+                    frame.entryFontSize.toFloat(), SCORE_COLOR
                 )
                 rowY += frame.entryHeight + entryGap
             }
+            canvas.flush()
         } finally {
-            GlStateManager.popMatrix()
-            GlStateManager.color(1f, 1f, 1f, 1f)
+            canvas.end()
         }
     }
 }

@@ -1,7 +1,6 @@
 package org.oxygen.gui.hud.elements
 
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.client.resources.I18n
 import net.minecraft.potion.Potion
 import net.minecraft.util.ResourceLocation
@@ -10,6 +9,7 @@ import org.oxygen.graphics.compose.VirtualCanvas
 import org.oxygen.graphics.render2d.Canvas2D
 import org.oxygen.graphics.text.OFontRenderer
 import org.oxygen.gui.hud.HudElement
+import org.oxygen.gui.hud.HudSpace
 import org.oxygen.managers.HudManager
 import org.oxygen.utils.MinecraftWrapper
 import org.oxygen.graphics.effects.BlurEngine
@@ -127,6 +127,7 @@ object PotionHudElement : HudElement("potions", "PotionStatus", 0f, 0f) {
                 blurred[i] = try {
                     BlurEngine.panel(cx, cy, card.width, CARD_H)
                         .round(RADIUS)
+                        .smooth()
                         .tint(BG_BLUR)
                         .noGlow()
                         .draw()
@@ -137,7 +138,6 @@ object PotionHudElement : HudElement("potions", "PotionStatus", 0f, 0f) {
         }
 
         drawCardShapes(sr, cards, totalW, blurred)
-        drawTexts(cards, totalW)
         return true
     }
 
@@ -163,6 +163,7 @@ object PotionHudElement : HudElement("potions", "PotionStatus", 0f, 0f) {
         val bottleId = textureId(BOTTLE_TEXTURE)
         val overlayId = textureId(OVERLAY_TEXTURE)
         if (bottleId == 0) return
+        val space = HudSpace(sr)
 
         canvas.begin(sr)
         try {
@@ -192,6 +193,7 @@ object PotionHudElement : HudElement("potions", "PotionStatus", 0f, 0f) {
                 val ix = sx + (slotV - iconV) / 2f
                 val iy = sy + (slotV - iconV) / 2f
                 drawPotionIcon(canvas, ix, iy, iconV, card.liquidColor, bottleId, overlayId)
+                drawCardText(canvas, space, card, cx, cy)
             }
             canvas.flush()
         } finally {
@@ -215,31 +217,20 @@ object PotionHudElement : HudElement("potions", "PotionStatus", 0f, 0f) {
         canvas.texture(x, y, size, size, 0f, 0f, 0f, 1f, 1f, overlayId, 0xFF000000.toInt() or (rgb and 0xFFFFFF))
     }
 
-    private fun drawTexts(cards: List<CardData>, totalW: Float) {
-        val nameFont = Oxygen.fontmanager.font(NAME_FONT)
-        val ampFont = Oxygen.fontmanager.font(AMP_FONT)
-        val durFont = Oxygen.fontmanager.font(DUR_FONT)
-        val nameH = nameFont.getHeight().toFloat()
-        val durH = durFont.getHeight().toFloat()
+    private fun drawCardText(canvas: Canvas2D, space: HudSpace, card: CardData, cx: Float, cy: Float) {
+        val nameH = space.textHeight(NAME_FONT.toFloat())
+        val ampH = space.textHeight(AMP_FONT.toFloat())
+        val durH = space.textHeight(DUR_FONT.toFloat())
         val contentH = nameH + LINE_GAP + durH
+        val tx = cx + PAD_L + ICON_SLOT + GAP
+        val top = cy + (CARD_H - contentH) / 2f
 
-        GlStateManager.enableBlend()
-        GlStateManager.color(1f, 1f, 1f, 1f)
-        for (i in cards.indices) {
-            val card = cards[i]
-            val cx = x + (totalW - card.width)
-            val cy = y + i * (CARD_H + STACK_GAP)
-            val tx = cx + PAD_L + ICON_SLOT + GAP
-            val top = cy + (CARD_H - contentH) / 2f
-
-            nameFont.drawString(card.name, tx, top, TEXT_NAME)
-            if (card.amp.isNotEmpty()) {
-                val nameW = nameFont.getStringWidth(card.name).toFloat()
-                ampFont.drawString(card.amp, tx + nameW + AMP_GAP, top + (nameH - ampFont.getHeight()) / 2f, TEXT_AMP)
-            }
-            durFont.drawString(card.duration, tx, top + nameH + LINE_GAP, card.durationColor)
-            GlStateManager.color(1f, 1f, 1f, 1f)
+        space.drawText(canvas, card.name, tx, top, NAME_FONT.toFloat(), TEXT_NAME)
+        if (card.amp.isNotEmpty()) {
+            val nameW = space.textWidth(card.name, NAME_FONT.toFloat())
+            space.drawText(canvas, card.amp, tx + nameW + AMP_GAP, top + (nameH - ampH) / 2f, AMP_FONT.toFloat(), TEXT_AMP)
         }
+        space.drawText(canvas, card.duration, tx, top + nameH + LINE_GAP, DUR_FONT.toFloat(), card.durationColor)
     }
 
     private fun fitText(font: OFontRenderer, text: String, maxWidth: Float): String {

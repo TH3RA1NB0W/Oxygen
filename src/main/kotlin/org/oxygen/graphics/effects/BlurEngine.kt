@@ -12,6 +12,7 @@ import net.minecraft.client.shader.Framebuffer
 import net.minecraft.entity.player.EntityPlayer
 import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
+import org.lwjgl.opengl.GL13
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -66,17 +67,29 @@ object BlurEngine {
     ) {
         internal var radiusValue: Float = 0f
         internal var tintValue: Int = 0
+        internal var opacityValue: Float = 1f
         internal var overlayValue: Boolean = true
         internal var glowSpec: Glow? = null
         internal var glowOverridden: Boolean = false
+        internal var aaValue: Boolean = false
 
         fun round(radius: Float): Panel {
             this.radiusValue = radius
             return this
         }
 
+        fun smooth(value: Boolean = true): Panel {
+            this.aaValue = value
+            return this
+        }
+
         fun tint(argb: Int): Panel {
             this.tintValue = argb
+            return this
+        }
+
+        fun opacity(value: Float): Panel {
+            this.opacityValue = value.coerceIn(0f, 1f)
             return this
         }
 
@@ -195,6 +208,10 @@ object BlurEngine {
         ) {
             return false
         }
+        val opacity = panel.opacityValue.coerceIn(0f, 1f)
+        if (opacity <= 0.002f) {
+            return false
+        }
         if (!ensureReady()) {
             return false
         }
@@ -224,11 +241,16 @@ object BlurEngine {
 
                 val glowToDraw = if (panel.glowOverridden) panel.glowSpec else glow
                 if (glowToDraw != null) {
-                    drawGlow(panel, glowToDraw, factorX)
+                    val effectiveGlow = if (opacity < 0.999f) {
+                        Glow(glowToDraw.color, glowToDraw.size, glowToDraw.opacity * opacity)
+                    } else {
+                        glowToDraw
+                    }
+                    drawGlow(panel, effectiveGlow, factorX)
                 }
-                blit(panel, factorX, factorY)
+                blit(panel, factorX, factorY, opacity)
                 if (panel.tintValue != 0) {
-                    drawTint(panel, factorX)
+                    drawTint(panel, factorX, opacity)
                 }
                 selfCheckOnce(panel, factorX, factorY)
                 true
@@ -381,11 +403,16 @@ object BlurEngine {
         return true
     }
 
-    private fun blit(panel: Panel, factorX: Float, factorY: Float) {
+    private fun blit(panel: Panel, factorX: Float, factorY: Float, opacity: Float = 1f) {
         val target = output ?: return
         val radius = panel.radiusValue.coerceIn(0f, minOf(panel.width, panel.height) / 2f)
+        val fade = opacity.coerceIn(0f, 1f)
+        val translucent = fade < 0.999f
+        val aa = panel.aaValue && radius > 0.5f
 
-        normalizeDrawState(blend = false)
+        // Full opacity keeps the original opaque blit; fading blends the blurred copy over the
+        // untouched scene with a constant source alpha so the frosted backdrop dissolves smoothly.
+        normalizeDrawState(blend = translucent || aa)
         GL11.glEnable(GL11.GL_TEXTURE_2D)
         GlStateManager.enableTexture2D()
         GL11.glColorMask(true, true, true, false)
@@ -397,6 +424,16 @@ object BlurEngine {
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL_LINEAR)
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        if (translucent || aa) {
+            // Source alpha = primary colour alpha (fade / AA feather); RGB = texture * white.
+            // Avoids depending on the alpha channel of the captured scene framebuffer.
+            GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL13.GL_COMBINE)
+            GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL13.GL_COMBINE_RGB, GL11.GL_MODULATE)
+            GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL13.GL_COMBINE_ALPHA, GL11.GL_REPLACE)
+            // GL_PRIMARY_COLOR (0x8577): source alpha comes from the primary colour (fade).
+            GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL13.GL_SOURCE0_ALPHA, 0x8577)
+            GL11.glColor4f(1f, 1f, 1f, fade)
+        }
 
         val displayWidth = mc.displayWidth.toFloat()
         val displayHeight = mc.displayHeight.toFloat()
@@ -404,15 +441,30 @@ object BlurEngine {
         val vMax = target.framebufferHeight.toFloat() / target.framebufferTextureHeight
 
         GL11.glBegin(GL11.GL_TRIANGLES)
-        emitRoundedRect(panel.x, panel.y, panel.width, panel.height, radius, factorX) { px, py ->
-            GL11.glTexCoord2f(
-                (px * factorX / displayWidth * uMax).coerceIn(0f, uMax),
-                ((1f - py * factorY / displayHeight) * vMax).coerceIn(0f, vMax)
-            )
-            GL11.glVertex2f(px, py)
+        if (aa) {
+            emitRoundedRectAa(panel.x, panel.y, panel.width, panel.height, radius, factorX) { px, py, coverage ->
+                GL11.glColor4f(1f, 1f, 1f, fade * coverage)
+                GL11.glTexCoord2f(
+                    (px * factorX / displayWidth * uMax).coerceIn(0f, uMax),
+                    ((1f - py * factorY / displayHeight) * vMax).coerceIn(0f, vMax)
+                )
+                GL11.glVertex2f(px, py)
+            }
+        } else {
+            emitRoundedRect(panel.x, panel.y, panel.width, panel.height, radius, factorX) { px, py ->
+                GL11.glTexCoord2f(
+                    (px * factorX / displayWidth * uMax).coerceIn(0f, uMax),
+                    ((1f - py * factorY / displayHeight) * vMax).coerceIn(0f, vMax)
+                )
+                GL11.glVertex2f(px, py)
+            }
         }
         GL11.glEnd()
         GlStateManager.bindTexture(0)
+        if (translucent || aa) {
+            GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE)
+            resetColor()
+        }
     }
 
     private fun selfCheckOnce(panel: Panel, factorX: Float, factorY: Float) {
@@ -562,19 +614,33 @@ object BlurEngine {
         }
     }
 
-    private fun drawTint(panel: Panel, factor: Float) {
+    private fun drawTint(panel: Panel, factor: Float, opacity: Float = 1f) {
         val argb = panel.tintValue
-        val alpha = ((argb ushr 24) and 0xFF) / 255f
+        val alpha = (((argb ushr 24) and 0xFF) / 255f) * opacity.coerceIn(0f, 1f)
         if (alpha <= 0f) {
             return
         }
+        val radius = panel.radiusValue.coerceIn(0f, minOf(panel.width, panel.height) / 2f)
+        val aa = panel.aaValue && radius > 0.5f
         prepareColorDraw()
-        glColor(argb, alpha)
-        GL11.glBegin(GL11.GL_TRIANGLES)
-        emitRoundedRect(panel.x, panel.y, panel.width, panel.height, panel.radiusValue, factor) { px, py ->
-            GL11.glVertex2f(px, py)
+        if (aa) {
+            val r = ((argb shr 16) and 0xFF) / 255f
+            val g = ((argb shr 8) and 0xFF) / 255f
+            val b = (argb and 0xFF) / 255f
+            GL11.glBegin(GL11.GL_TRIANGLES)
+            emitRoundedRectAa(panel.x, panel.y, panel.width, panel.height, radius, factor) { px, py, coverage ->
+                GL11.glColor4f(r, g, b, (alpha * coverage).coerceIn(0f, 1f))
+                GL11.glVertex2f(px, py)
+            }
+            GL11.glEnd()
+        } else {
+            glColor(argb, alpha)
+            GL11.glBegin(GL11.GL_TRIANGLES)
+            emitRoundedRect(panel.x, panel.y, panel.width, panel.height, panel.radiusValue, factor) { px, py ->
+                GL11.glVertex2f(px, py)
+            }
+            GL11.glEnd()
         }
-        GL11.glEnd()
         resetColor()
     }
 
@@ -652,6 +718,86 @@ object BlurEngine {
         corner(x + width - r, y + r, 90f, r, segments, vertex)
         corner(x + r, y + height - r, 270f, r, segments, vertex)
         corner(x + width - r, y + height - r, 0f, r, segments, vertex)
+    }
+
+    /**
+     * Rounded rect with a one-physical-pixel anti-alias feather: an inset full-alpha interior plus a
+     * quad ring whose inner edge has alpha 1 and outer edge alpha 0, so curved sides blend smoothly
+     * into the scene instead of stair-stepping. [vertex] receives (x, y, coverage).
+     */
+    private inline fun emitRoundedRectAa(
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        radius: Float,
+        factor: Float,
+        vertex: (Float, Float, Float) -> Unit
+    ) {
+        val r = radius.coerceIn(0f, minOf(width, height) / 2f)
+        if (r < 0.5f) {
+            emitRoundedRect(x, y, width, height, 0f, factor) { px, py -> vertex(px, py, 1f) }
+            return
+        }
+        val pxPerLogical = factor.coerceAtLeast(0.5f)
+        val feather = 0.5f / pxPerLogical
+        val ix = x + feather
+        val iy = y + feather
+        val iw = width - feather * 2f
+        val ih = height - feather * 2f
+        if (iw <= 0f || ih <= 0f) {
+            emitRoundedRect(x, y, width, height, 0f, factor) { px, py -> vertex(px, py, 1f) }
+            return
+        }
+        val ir = (r - feather).coerceAtLeast(0f)
+        emitRoundedRect(ix, iy, iw, ih, ir, pxPerLogical) { px, py -> vertex(px, py, 1f) }
+        val segments = (r * pxPerLogical).roundToInt().coerceIn(12, 48)
+        val inner = roundedLoop(ix, iy, iw, ih, ir, segments)
+        val outer = roundedLoop(
+            x - feather, y - feather,
+            width + feather * 2f, height + feather * 2f,
+            r + feather, segments
+        )
+        val count = inner.size / 2
+        for (i in 0 until count) {
+            val j = (i + 1) % count
+            val i0x = inner[i * 2]
+            val i0y = inner[i * 2 + 1]
+            val i1x = inner[j * 2]
+            val i1y = inner[j * 2 + 1]
+            val o0x = outer[i * 2]
+            val o0y = outer[i * 2 + 1]
+            val o1x = outer[j * 2]
+            val o1y = outer[j * 2 + 1]
+            vertex(i0x, i0y, 1f); vertex(i1x, i1y, 1f); vertex(o1x, o1y, 0f)
+            vertex(i0x, i0y, 1f); vertex(o1x, o1y, 0f); vertex(o0x, o0y, 0f)
+        }
+    }
+
+    /** Clockwise perimeter loop (x, y pairs) of a rounded rect, starting at the top-left arc. */
+    private fun roundedLoop(
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        radius: Float,
+        segments: Int
+    ): FloatArray {
+        val r = radius.coerceIn(0f, minOf(width, height).coerceAtLeast(0f) / 2f)
+        val points = FloatArray(4 * (segments + 1) * 2)
+        var k = 0
+        fun arc(cx: Float, cy: Float, startAngle: Float) {
+            for (i in 0..segments) {
+                val a = Math.toRadians((startAngle + 90f * i / segments).toDouble())
+                points[k++] = cx + r * sin(a).toFloat()
+                points[k++] = cy + r * cos(a).toFloat()
+            }
+        }
+        arc(x + r, y + r, 180f)
+        arc(x + r, y + height - r, 270f)
+        arc(x + width - r, y + height - r, 0f)
+        arc(x + width - r, y + r, 90f)
+        return points
     }
 
     private inline fun quad(x0: Float, y0: Float, x1: Float, y1: Float, vertex: (Float, Float) -> Unit) {

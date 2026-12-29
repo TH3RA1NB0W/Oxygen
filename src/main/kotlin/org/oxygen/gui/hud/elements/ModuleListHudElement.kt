@@ -1,16 +1,14 @@
 package org.oxygen.gui.hud.elements
 
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
-import org.lwjgl.opengl.GL11
 import org.oxygen.Oxygen
 import org.oxygen.graphics.text.OFontRenderer
 import org.oxygen.gui.hud.HudElement
+import org.oxygen.gui.hud.HudSpace
 import org.oxygen.managers.HudManager
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import org.oxygen.graphics.effects.BlurEngine
-import org.oxygen.utils.render.RenderUtil
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -52,6 +50,7 @@ object ModuleListHudElement : HudElement("modulelist", "ModuleList", 0f, 2f) {
     private const val GLOW_SCALE = 1.5f
 
     private val glowCanvas = Canvas2D(Renderer2D())
+    private val canvas = Canvas2D()
 
     private data class RowSpec(
         val text: String,
@@ -183,9 +182,8 @@ object ModuleListHudElement : HudElement("modulelist", "ModuleList", 0f, 2f) {
             }
         }
 
-        GlStateManager.disableDepth()
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
+        val space = HudSpace(sr)
+        canvas.begin(sr)
         try {
             if (!useBlur) {
                 ordered.forEachIndexed { index, row ->
@@ -196,8 +194,9 @@ object ModuleListHudElement : HudElement("modulelist", "ModuleList", 0f, 2f) {
                     val p = row.progress
                     val slide = (1f - p) * SLIDE_DISTANCE
                     val bgX = rightEdge + slide - row.bgWidth
-                    fillQuad(
-                        bgX, top, minOf(rightEdge, bgX + row.bgWidth), bottom,
+                    val bgRight = minOf(rightEdge, bgX + row.bgWidth)
+                    canvas.rect(
+                        space.vx(bgX), space.vy(top), space.vs(bgRight - bgX), space.vs(h),
                         ColorUtil.withAlpha(BG_NO_BLUR_RGB, BG_NO_BLUR_ALPHA * p)
                     )
                 }
@@ -205,15 +204,20 @@ object ModuleListHudElement : HudElement("modulelist", "ModuleList", 0f, 2f) {
 
             val lineTop = bounds[0]
             val lineBottom = lineTop + lineHeight
-            fillGradientQuad(
-                rightEdge - LINE_GLOW, lineTop, rightEdge, lineBottom,
+            val lineVx = space.vx(rightEdge)
+            val lineVy = space.vy(lineTop)
+            val lineVh = space.vs(lineHeight)
+            val glowV = space.vs(LINE_GLOW)
+            canvas.horizontalGradient(
+                lineVx - glowV, lineVy, glowV, lineVh, 0f,
                 ColorUtil.withAlpha(ACCENT_LINE, 0f), ColorUtil.withAlpha(ACCENT_LINE, LINE_GLOW_ALPHA)
             )
-            fillGradientQuad(
-                rightEdge + LINE_W, lineTop, rightEdge + LINE_W + LINE_GLOW, lineBottom,
+            val lineW = space.vs(LINE_W)
+            canvas.horizontalGradient(
+                lineVx + lineW, lineVy, glowV, lineVh, 0f,
                 ColorUtil.withAlpha(ACCENT_LINE, LINE_GLOW_ALPHA), ColorUtil.withAlpha(ACCENT_LINE, 0f)
             )
-            fillQuad(rightEdge, lineTop, rightEdge + LINE_W, lineBottom, ACCENT_LINE)
+            canvas.rect(lineVx, lineVy, lineW, lineVh, ACCENT_LINE)
 
             val textOffset = (ROW_H - textH) * 0.5f
             ordered.forEachIndexed { index, row ->
@@ -230,86 +234,26 @@ object ModuleListHudElement : HudElement("modulelist", "ModuleList", 0f, 2f) {
                 if (clipped) {
                     val clipLeft = min(x, bgX) - 2f
                     val clipRight = rightEdge
-                    beginClip(clipLeft, top, clipRight - clipLeft, h)
-                }
-                font.drawString(row.name, textX, textY, RenderUtil.reAlpha(TEXT_NAME, p))
-                val display = row.displayName
-                if (display != null) {
-                    font.drawString(
-                        display, textX + row.nameW + VALUE_GAP, textY,
-                        RenderUtil.reAlpha(TEXT_VALUE, p)
+                    canvas.pushScissor(
+                        space.vx(clipLeft), space.vy(top),
+                        space.vs(clipRight - clipLeft), space.vs(h)
                     )
                 }
-                if (clipped) endClip()
+                space.drawText(canvas, row.name, textX, textY, TEXT_SIZE.toFloat(), ColorUtil.withAlpha(TEXT_NAME, p))
+                val display = row.displayName
+                if (display != null) {
+                    space.drawText(
+                        canvas, display, textX + row.nameW + VALUE_GAP, textY,
+                        TEXT_SIZE.toFloat(), ColorUtil.withAlpha(TEXT_VALUE, p)
+                    )
+                }
+                if (clipped) canvas.popScissor()
             }
+            canvas.flush()
         } finally {
-            GL11.glDisable(GL11.GL_SCISSOR_TEST)
-            GlStateManager.shadeModel(7424)
-            GlStateManager.color(1f, 1f, 1f, 1f)
-            GlStateManager.enableTexture2D()
-            GlStateManager.enableDepth()
+            canvas.end()
         }
         return true
-    }
-
-    private fun fillQuad(x0: Float, y0: Float, x1: Float, y1: Float, argb: Int) {
-        if (x1 <= x0 || y1 <= y0) return
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        GlStateManager.disableTexture2D()
-        GlStateManager.shadeModel(7424)
-        GlStateManager.color(
-            ((argb shr 16) and 0xFF) / 255f,
-            ((argb shr 8) and 0xFF) / 255f,
-            (argb and 0xFF) / 255f,
-            ((argb ushr 24) and 0xFF) / 255f
-        )
-        GL11.glBegin(GL11.GL_QUADS)
-        GL11.glVertex2f(x0, y0)
-        GL11.glVertex2f(x0, y1)
-        GL11.glVertex2f(x1, y1)
-        GL11.glVertex2f(x1, y0)
-        GL11.glEnd()
-        GlStateManager.color(1f, 1f, 1f, 1f)
-        GlStateManager.enableTexture2D()
-    }
-
-    private fun fillGradientQuad(x0: Float, y0: Float, x1: Float, y1: Float, leftArgb: Int, rightArgb: Int) {
-        if (x1 <= x0 || y1 <= y0) return
-        GlStateManager.enableBlend()
-        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
-        GlStateManager.disableTexture2D()
-        GlStateManager.shadeModel(7425)
-        GL11.glBegin(GL11.GL_QUADS)
-        GlStateManager.color(
-            ((leftArgb shr 16) and 0xFF) / 255f,
-            ((leftArgb shr 8) and 0xFF) / 255f,
-            (leftArgb and 0xFF) / 255f,
-            ((leftArgb ushr 24) and 0xFF) / 255f
-        )
-        GL11.glVertex2f(x0, y0)
-        GL11.glVertex2f(x0, y1)
-        GlStateManager.color(
-            ((rightArgb shr 16) and 0xFF) / 255f,
-            ((rightArgb shr 8) and 0xFF) / 255f,
-            (rightArgb and 0xFF) / 255f,
-            ((rightArgb ushr 24) and 0xFF) / 255f
-        )
-        GL11.glVertex2f(x1, y1)
-        GL11.glVertex2f(x1, y0)
-        GL11.glEnd()
-        GlStateManager.shadeModel(7424)
-        GlStateManager.color(1f, 1f, 1f, 1f)
-        GlStateManager.enableTexture2D()
-    }
-
-    private fun beginClip(left: Float, top: Float, width: Float, height: Float) {
-        GL11.glEnable(GL11.GL_SCISSOR_TEST)
-        RenderUtil.doGlScissor(left, top, width, height)
-    }
-
-    private fun endClip() {
-        GL11.glDisable(GL11.GL_SCISSOR_TEST)
     }
 
     /**

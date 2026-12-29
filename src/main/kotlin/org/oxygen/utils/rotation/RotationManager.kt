@@ -339,10 +339,10 @@ object RotationManager {
         val end = eye.addVector(look.xCoord * reach, look.yCoord * reach, look.zCoord * reach)
 
         var result: MovingObjectPosition? = world.rayTraceBlocks(eye, end, false, false, true)
-        var nearest = if (result != null && result.hitVec != null) eye.distanceTo(result.hitVec) else reach
+        var nearest = if (result?.hitVec != null) eye.distanceTo(result.hitVec) else reach
         var pointed: Entity? = null
 
-        val border = player.getCollisionBorderSize().toDouble()
+        val border = player.collisionBorderSize.toDouble()
         val search = player.entityBoundingBox
             .addCoord(look.xCoord * reach, look.yCoord * reach, look.zCoord * reach)
             .expand(border, border, border)

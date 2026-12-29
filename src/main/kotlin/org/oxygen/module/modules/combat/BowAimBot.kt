@@ -2,7 +2,7 @@ package org.oxygen.module.modules.combat
 
 import org.oxygen.annotations.EventTarget
 import org.oxygen.annotations.ModuleInfo
-import org.oxygen.event.events.MotionEvent
+import org.oxygen.event.events.RenderFrameEvent
 import org.oxygen.event.events.UpdateEvent
 import org.oxygen.module.Category
 import org.oxygen.module.Module
@@ -31,11 +31,11 @@ class BowAimBot : Module() {
     private val bowFov by numberSetting("BowFOV", 90.0, 10.0, 360.0, 1.0)
     private val bowRange by numberSetting("BowRange", 64.0, 8.0, 128.0, 1.0)
     private val bowSmooth by numberSetting("BowSmooth", 30.0, 5.0, 100.0, 1.0)
-    private val ignoreWalls by booleanSetting("IgnoreWalls", true)
+    private val ignoreWalls by booleanSetting("IgnoreWalls", false)
 
-    private var pendingPrevYaw = 0f
-    private var pendingPrevPitch = 0f
-    private var restoreClientPrev = false
+    /** Aim solved on the last tick while drawing a bow, applied per rendered frame in Client mode. */
+    private var clientAim: Rotation? = null
+    private var lastFrameNanos = 0L
 
     override fun onEnable() {
         resetState()
@@ -46,26 +46,43 @@ class BowAimBot : Module() {
     }
 
     private fun resetState() {
-        restoreClientPrev = false
+        clientAim = null
+        lastFrameNanos = 0L
     }
 
-    /**
-     * UpdateEvent runs at the HEAD of EntityPlayerSP.onUpdate, before EntityLivingBase.onEntityUpdate
-     * copies rotationYaw/Pitch into prevRotationYaw/Pitch. Restore the previous tick's rotation here
-     * (after the vanilla copy) so the camera interpolates with partialTicks instead of stepping at 20 tps.
-     */
     @EventTarget
-    private fun onMotion(event: MotionEvent) {
-        if (event.motionType != MotionEvent.MotionType.PRE || !restoreClientPrev) return
-        val player = this.player ?: return
-        player.prevRotationYaw = pendingPrevYaw
-        player.prevRotationPitch = pendingPrevPitch
-        restoreClientPrev = false
+    private fun onRenderFrame(event: RenderFrameEvent) {
+        val aim = clientAim ?: return
+        val player = this.player ?: run {
+            resetState()
+            return
+        }
+        val useItem = player.itemInUse
+        if (!player.isUsingItem || useItem == null || useItem.item !is ItemBow) {
+            clientAim = null
+            lastFrameNanos = 0L
+            return
+        }
+        val now = System.nanoTime()
+        val dtSec = if (lastFrameNanos == 0L) {
+            1f / 60f
+        } else {
+            ((now - lastFrameNanos) / 1.0e9).coerceIn(0.0, 0.1)
+        }
+        lastFrameNanos = now
+
+        val current = Rotation(player.rotationYaw, player.rotationPitch)
+        val maxStep = bowSmooth.toFloat() * 20f * dtSec.toFloat()
+        val step = RotationUtils.move(current, aim, maxStep.toDouble())
+        player.rotationYaw = current.yaw + step.yaw
+        player.rotationPitch = (current.pitch + step.pitch).coerceIn(-90.0f, 90.0f)
+        player.prevRotationYaw = player.rotationYaw
+        player.prevRotationPitch = player.rotationPitch
     }
 
     @EventTarget
     private fun onUpdate(event: UpdateEvent) {
-        restoreClientPrev = false
+        clientAim = null
         val player = this.player ?: return
 
         val useItem = player.itemInUse
@@ -111,15 +128,7 @@ class BowAimBot : Module() {
         if (!solved) return
 
         if (rotationMode.equals("Client", ignoreCase = true)) {
-            val oldYaw = player.rotationYaw
-            val oldPitch = player.rotationPitch
-            val current = Rotation(oldYaw, oldPitch)
-            val step = RotationUtils.move(current, Rotation(aimYaw, aimPitch), bowSmooth)
-            player.rotationYaw = oldYaw + step.yaw
-            player.rotationPitch = (oldPitch + step.pitch).coerceIn(-90.0f, 90.0f)
-            pendingPrevYaw = oldYaw
-            pendingPrevPitch = oldPitch
-            restoreClientPrev = true
+            clientAim = Rotation(aimYaw, aimPitch)
         } else {
             RotationManager.setRotations(
                 Rotation(aimYaw, aimPitch),

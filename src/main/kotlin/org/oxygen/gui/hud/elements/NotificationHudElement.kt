@@ -8,8 +8,8 @@ import org.oxygen.module.modules.client.Notification
 import org.oxygen.module.modules.client.Notification.NotificationType
 import org.oxygen.graphics.effects.BlurEngine
 import net.minecraft.client.gui.ScaledResolution
-import net.minecraft.client.renderer.GlStateManager
 import org.oxygen.gui.hud.HudElement
+import org.oxygen.gui.hud.HudSpace
 import org.oxygen.managers.HudManager
 import kotlin.math.max
 import kotlin.math.pow
@@ -165,6 +165,7 @@ object NotificationHudElement :
                 val gy = y + (gyOff + (1f - fade) * 6f) * SCALE
                 blurred[i] = BlurEngine.panel(gx, gy, card.width * SCALE, CARD_H * SCALE)
                     .round(CARD_RADIUS * SCALE)
+                    .smooth()
                     .tint(ColorUtil.scaleAlpha(BG_BLUR, fade))
                     .noGlow()
                     .draw()
@@ -174,6 +175,7 @@ object NotificationHudElement :
 
         val t = VirtualCanvas.transform(sr)
         if (t.scale > 0f) {
+            val space = HudSpace(sr)
             canvas.begin(sr)
             try {
                 var cardY = 0f
@@ -183,6 +185,7 @@ object NotificationHudElement :
                     val cardLogicalX = x + ((stackW - card.width) + (1f - fade) * 22f) * SCALE
                     val cardLogicalY = y + (cardY + (1f - fade) * 6f) * SCALE
                     drawCardShapes(canvas, t, card, cardLogicalX, cardLogicalY, blurred[i], fade, now)
+                    drawCardText(canvas, space, card, cardLogicalX, cardLogicalY, fade)
                     cardY += CARD_H + CARD_GAP
                 }
                 canvas.flush()
@@ -190,50 +193,40 @@ object NotificationHudElement :
                 canvas.end()
             }
         }
-
-        val titleFont = fontFor(TITLE_SIZE)
-        val contentFont = fontFor(CONTENT_SIZE)
-        val iconFont = Oxygen.fontmanager.getFont("icons.ttf", ICON_FONT)
-        val iconEm = ICON_FONT * 0.5f
-        val titleTextOffset = titleFont.getHeight() * 0.51f
-        val contentTextOffset = contentFont.getHeight() * 0.51f
-        GlStateManager.enableBlend()
-        try {
-            var cardY = 0f
-            for (i in cards.indices) {
-                val card = cards[i]
-                val fade = enterProgress(card.entry, now)
-                val cardX = x + ((stackW - card.width) + (1f - fade) * 22f) * SCALE
-                val cardTop = y + (cardY + (1f - fade) * 6f) * SCALE
-                val tone = toneOf(card.entry.type)
-
-                val glyph = glyphOf(card.entry.type)
-                val iconCx = cardX + (PAD_LEFT + ICON_SIZE / 2f) * SCALE
-                val iconCy = cardTop + ICON_CY * SCALE
-                iconFont.drawString(
-                    glyph,
-                    iconCx - iconFont.getStringWidth(glyph) / 2f + 1f,
-                    iconCy - 0.60f * iconEm,
-                    ColorUtil.scaleAlpha(tone.main, fade)
-                )
-
-                val bodyX = cardX + (PAD_LEFT + ICON_SIZE + ICON_GAP) * SCALE
-                titleFont.drawString(
-                    card.title, bodyX + 1f,
-                    cardTop + TITLE_CY * SCALE - titleTextOffset,
-                    ColorUtil.scaleAlpha(TITLE_COLOR, fade)
-                )
-                contentFont.drawString(
-                    card.content, bodyX + 1f,
-                    cardTop + CONTENT_CY * SCALE - contentTextOffset,
-                    ColorUtil.scaleAlpha(CONTENT_COLOR, fade)
-                )
-                cardY += CARD_H + CARD_GAP
-            }
-        } finally {
-            GlStateManager.color(1f, 1f, 1f, 1f)
-        }
         return true
+    }
+
+    private fun drawCardText(
+        canvas: Canvas2D,
+        space: HudSpace,
+        card: Card,
+        cardX: Float,
+        cardTop: Float,
+        fade: Float
+    ) {
+        val tone = toneOf(card.entry.type)
+        val iconEm = ICON_FONT * 0.5f
+        val iconCx = cardX + (PAD_LEFT + ICON_SIZE / 2f) * SCALE
+        val iconCy = cardTop + ICON_CY * SCALE
+        space.drawText(
+            canvas, glyphOf(card.entry.type), iconCx, iconCy - 0.60f * iconEm,
+            ICON_FONT.toFloat(), ColorUtil.scaleAlpha(tone.main, fade),
+            centered = true, font = "icons.ttf"
+        )
+
+        val titlePx = max(1, (TITLE_SIZE * SIZE_BOOST).roundToInt()).toFloat()
+        val contentPx = max(1, (CONTENT_SIZE * SIZE_BOOST).roundToInt()).toFloat()
+        val titleOffset = fontFor(TITLE_SIZE).getHeight() * 0.51f
+        val contentOffset = fontFor(CONTENT_SIZE).getHeight() * 0.51f
+        val bodyX = cardX + (PAD_LEFT + ICON_SIZE + ICON_GAP) * SCALE
+        space.drawText(
+            canvas, card.title, bodyX + 1f, cardTop + TITLE_CY * SCALE - titleOffset,
+            titlePx, ColorUtil.scaleAlpha(TITLE_COLOR, fade)
+        )
+        space.drawText(
+            canvas, card.content, bodyX + 1f, cardTop + CONTENT_CY * SCALE - contentOffset,
+            contentPx, ColorUtil.scaleAlpha(CONTENT_COLOR, fade)
+        )
     }
 
     private fun placeholder(sr: ScaledResolution): Boolean {

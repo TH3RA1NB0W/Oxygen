@@ -112,6 +112,13 @@ object TextBridge {
         return w / canvasScale
     }
 
+    /** Line height in virtual units for the same font selection and canvas scale as [drawText]. */
+    fun measureHeight(baseSize: Int, canvasScale: Float, fontName: String = ""): Float {
+        if (canvasScale <= 0f) return 0f
+        val font = fontForSize(actualSize(baseSize, canvasScale), fontName) ?: return 0f
+        return font.getHeight() / canvasScale
+    }
+
     /** Drops cached renderers (call from host when fonts are reloaded). */
     fun clearCache() {
         fonts.clear()
