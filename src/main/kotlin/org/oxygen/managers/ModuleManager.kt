@@ -46,6 +46,8 @@ class ModuleManager {
         addModule(Phase())
         addModule(TargetStrafe())
         addModule(AutoJump())
+        addModule(Step())
+        addModule(Jesus())
 
         addModule(Animation())
         addModule(BetterChat())

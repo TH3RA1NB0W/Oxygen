@@ -16,7 +16,6 @@ import org.oxygen.utils.render.ColorUtils
 import org.oxygen.utils.rotation.RotationManager
 import org.oxygen.utils.rotation.Rotation
 import org.oxygen.utils.rotation.RotationPriority
-import org.oxygen.utils.inventory.SilentHotbar
 import org.oxygen.utils.rotation.RotationUtils
 import org.oxygen.utils.timer.DelayTimer
 import net.minecraft.entity.Entity
@@ -24,9 +23,19 @@ import net.minecraft.entity.EntityLivingBase
 import net.minecraft.entity.player.EntityPlayer
 import net.minecraft.item.ItemStack
 import net.minecraft.item.ItemSword
+import net.minecraft.network.Packet
+import net.minecraft.network.handshake.client.C00Handshake
+import net.minecraft.network.login.client.C00PacketLoginStart
+import net.minecraft.network.login.client.C01PacketEncryptionResponse
+import net.minecraft.network.play.client.C00PacketKeepAlive
 import net.minecraft.network.play.client.C02PacketUseEntity
 import net.minecraft.network.play.client.C07PacketPlayerDigging
 import net.minecraft.network.play.client.C08PacketPlayerBlockPlacement
+import net.minecraft.network.play.server.S08PacketPlayerPosLook
+import net.minecraft.network.status.client.C00PacketServerQuery
+import net.minecraft.network.status.client.C01PacketPing
+import org.oxygen.event.events.PacketEvent
+import org.oxygen.injection.interfaces.INetworkManager
 import net.minecraft.util.BlockPos
 import net.minecraft.util.EnumFacing
 import net.minecraft.util.MovingObjectPosition
@@ -37,6 +46,7 @@ import java.awt.Color
 import java.util.*
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.collections.LinkedHashMap
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -60,12 +70,24 @@ class KillAura: Module() {
     private val hitThroughBlocks by booleanSetting("HitThroughBlocks", false)
     private val prediction by booleanSetting("Prediction", true)
     private val missCooldown by booleanSetting("MissCooldown", true)
+    private val motionType by modeSetting("MotionType", "Pre", arrayOf("Pre", "Post"))
+    private val smartAttack by booleanSetting("SmartAttack", true)
     private val attackMode by modeSetting("Attack", "Switch", arrayOf("Switch", "Single", "Multi"))
     private val multiTargets by numberSetting("MultiTargets", 3.0, 0.0, 10.0, 1.0, visible = { attackMode.equals("Multi", true) })
     private val priority by modeSetting("Priority", "Distance", arrayOf("Distance", "Health", "Fov", "Armor", "HurtTime"))
     private val autoblock by booleanSetting("AutoBlock", true)
-    private val interactBlock by booleanSetting("InteractBlock", true, visible = { autoblock })
-    private val unblockMode by modeSetting("UnblockMode", "Stop", arrayOf("Stop", "Dual"), visible = { autoblock })
+    private val autoBlockMode by modeSetting(
+        "AutoBlockMode", "Normal", arrayOf("Normal", "All Flush"),
+        visible = { autoblock }
+    )
+    private val abTicks by numberSetting(
+        "ABTicks", 3.0, 2.0, 10.0, 1.0,
+        visible = { autoblock && autoBlockMode.equals("All Flush", true) }
+    )
+    private val interactBlock by booleanSetting(
+        "InteractBlock", true,
+        visible = { autoblock && autoBlockMode.equals("Normal", true) }
+    )
     private val blockOnlyStill by booleanSetting("BlockOnlyStill", false)
     private val scaffoldPass by booleanSetting("ScaffoldPass", false)
     private val esp by booleanSetting("ESP", true)
@@ -86,6 +108,13 @@ class KillAura: Module() {
         var blocking = false
 
         private const val BLOCK_REFRESH_MS = 1000.0
+
+        /** Extra hitbox inflation accepted when the strict raycast is blocked by grass/leaves/entities. */
+        private const val HIT_TOLERANCE = 0.3
+
+        /** Ticks a target is skipped after our attack unless its damage window re-opens first. */
+        private const val ATTACK_WAIT_TICKS = 10
+        private const val PREDICTION_SAMPLES = 5
 
         private const val SWITCH_TARGETS = 4
 
@@ -114,13 +143,31 @@ class KillAura: Module() {
 
     private var rotatedThisTick = false
 
+    private val queuedPackets = ArrayDeque<Packet<*>>()
+    private var wasBlocking = false
+    private var flushTicks = 0
+    private var lastLagAt = 0L
+
+    /** Per-target ticks until the next attack is allowed without a damage-window opening. */
+    private val attackWaitTicks = HashMap<Int, Int>()
+
+    /** Recent world-space movement deltas per entity, used for latency-compensated prediction. */
+    private val predictionHistory = HashMap<Int, ArrayDeque<DoubleArray>>()
+
     override fun onEnable() {
         this.prevTargetEntities.clear()
         this.runTimeTicks = 0
         this.lastClickTick = -100
         this.lastMissTick = -100
         this.lastClickType = null
-        if (player != null) SilentHotbar.resetSlot(this, true)
+        this.rotatedThisTick = false
+        this.attackWaitTicks.clear()
+        this.predictionHistory.clear()
+        this.queuedPackets.clear()
+        this.wasBlocking = false
+        this.flushTicks = 0
+        this.lastLagAt = 0L
+        blocking = false
         super.onEnable()
     }
 
@@ -128,14 +175,19 @@ class KillAura: Module() {
         this.prevTargetEntities.clear()
         target = null
         this.targets.clear()
+        this.rotatedThisTick = false
+        this.attackWaitTicks.clear()
+        this.predictionHistory.clear()
         RotationManager.release()
         val currentPlayer = player
         if (currentPlayer != null) {
             currentPlayer.itemInUseCount = 0
-            // C07 释放服务端格挡；Dual 可能把服务端槽位留在副剑上，resetSlot 会顺便把 C09 同步回
-            // 客户端真实槽位（SilentHotbar 是唯一记账入口，避免 vanilla sync 察觉不到错位）。
-            sendReleaseUseItem()
-            SilentHotbar.resetSlot(this, true)
+            if (allFlushMode()) {
+                if (wasBlocking) releaseBlock(silent = true)
+                flushPackets()
+            } else {
+                sendReleaseUseItem()
+            }
             blocking = false
         }
         super.onDisable()
@@ -144,15 +196,24 @@ class KillAura: Module() {
     @EventTarget
     fun onUpdate(event: MotionEvent) {
         displayName = attackMode
-        if (event.motionType != MotionEvent.MotionType.PRE) return
+        when (event.motionType) {
+            MotionEvent.MotionType.PRE -> onMotionPre()
+            MotionEvent.MotionType.POST -> onMotionPost()
+        }
+    }
+
+    private fun onMotionPre() {
         if (Oxygen.moduleManager.getModule("Scaffold")!!.toggle && scaffoldPass) {
             Notification.info("KillAura", "检测到Scaffold开启，已自动关闭")
+            rotatedThisTick = false
             this.toggle = false
             return
         }
 
         runTimeTicks++
+        tickAttackWaits()
         loadTargets()
+        recordPrediction()
 
         target = selectTarget()
 
@@ -164,7 +225,34 @@ class KillAura: Module() {
             false
         }
 
+        if (allFlushMode()) {
+            blocking = wantsBlock()
+        }
+
+        if (motionType.equals("Pre", true)) {
+            val attacked = rotatedThisTick && target != null && doAttack()
+            afterAttackStep(attacked)
+            if (allFlushMode()) {
+                runAllFlushCycle()
+            }
+        }
+    }
+
+    /**
+     * MotionType = Post: attack and AutoBlock packets leave after vanilla queues this tick's C03, so
+     * the reported rotation is already the current tick's aim when the server processes the hit.
+     */
+    private fun onMotionPost() {
+        if (!motionType.equals("Post", true)) return
+        if (!toggle) return
         val attacked = rotatedThisTick && target != null && doAttack()
+        afterAttackStep(attacked)
+        if (allFlushMode()) {
+            runAllFlushCycle()
+        }
+    }
+
+    private fun afterAttackStep(attacked: Boolean) {
         if (attacked && attackMode.equals("Switch", true) && switchTimer.hasPassed(switchDelay)) {
             prevTargetEntities.add(target!!.entityId)
             switchTimer.reset()
@@ -194,8 +282,92 @@ class KillAura: Module() {
             ?: pool.firstOrNull()
     }
 
+    private fun tickAttackWaits() {
+        if (attackWaitTicks.isEmpty()) return
+        val iterator = attackWaitTicks.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.setValue(entry.value - 1) <= 0) iterator.remove()
+        }
+    }
+
+    /**
+     * Vanilla only applies damage once hurtResistantTime dropped to half of maxHurtResistantTime (10),
+     * so attacks inside the invulnerability window are swallowed. The client sees the timer with
+     * latency, thus the 7..10 window sends the hit just before it opens on the server.
+     */
+    private fun inDamageWindow(entity: EntityLivingBase): Boolean {
+        if (!smartAttack) return true
+        val wait = attackWaitTicks[entity.entityId] ?: 0
+        if (wait <= 0) return true
+        val resistance = entity.hurtResistantTime
+        return resistance in 7..10
+    }
+
+    private fun recordPrediction() {
+        if (!prediction) {
+            predictionHistory.clear()
+            return
+        }
+        val alive = HashSet<Int>()
+        for (entity in targets) {
+            alive.add(entity.entityId)
+            val dx = entity.posX - entity.lastTickPosX
+            val dz = entity.posZ - entity.lastTickPosZ
+            val history = predictionHistory.getOrPut(entity.entityId) { ArrayDeque() }
+            if (dx * dx + dz * dz > 25.0) {
+                // Teleport / lag spike: start a fresh history instead of predicting off it.
+                history.clear()
+            } else {
+                if (history.size >= PREDICTION_SAMPLES) history.removeFirst()
+                history.addLast(doubleArrayOf(dx, dz))
+            }
+        }
+        predictionHistory.keys.retainAll(alive)
+    }
+
+    /**
+     * One-tick position offset for aiming: weighted average of the recent movement deltas (newer
+     * samples weigh more) and a single gravity step on the vertical component.
+     */
+    private fun predictionOffset(entity: EntityLivingBase): DoubleArray {
+        if (!prediction) return DoubleArray(3)
+
+        var dx = entity.posX - entity.lastTickPosX
+        var dz = entity.posZ - entity.lastTickPosZ
+        val history = predictionHistory[entity.entityId]
+        if (!history.isNullOrEmpty()) {
+            var sumX = 0.0
+            var sumZ = 0.0
+            var totalWeight = 0.0
+            var weight = 1.0
+            for (delta in history) {
+                sumX += delta[0] * weight
+                sumZ += delta[1] * weight
+                totalWeight += weight
+                weight += 1.0
+            }
+            dx = sumX / totalWeight
+            dz = sumZ / totalWeight
+        }
+
+        var dy = entity.posY - entity.lastTickPosY
+        if (!entity.onGround || Math.round(dy * 10.0) != 0L) {
+            dy = (dy - 0.08) * 0.98
+        }
+        if (abs(dy) >= 0.5) dy = 0.0
+
+        if (dx * dx + dz * dz > 16.0 || abs(dy) > 4.0) return DoubleArray(3)
+        return doubleArrayOf(dx, dy, dz)
+    }
+
     @EventTarget
     fun onWorldChange(event: WorldChangeEvent) {
+        attackWaitTicks.clear()
+        predictionHistory.clear()
+        queuedPackets.clear()
+        wasBlocking = false
+        blocking = false
         if (this.autoDisable) {
             toggle = false
         }
@@ -270,7 +442,26 @@ class KillAura: Module() {
         return color
     }
 
+    private fun allFlushMode(): Boolean = autoBlockMode.equals("All Flush", true)
+
+    /** Whether AutoBlock should be active right now (target present, sword held, optional still-only). */
+    private fun wantsBlock(): Boolean {
+        val player = mc.thePlayer ?: return false
+        if (target == null || !autoblock) return false
+        val held = player.heldItem ?: return false
+        if (held.item !is ItemSword) return false
+        val moving = player.movementInput.moveForward != 0f || player.movementInput.moveStrafe != 0f
+                || PlayerUtils.MovementInput()
+        return !blockOnlyStill || !moving
+    }
+
     private fun updateBlock(hasTarget: Boolean, attacked: Boolean) {
+        if (allFlushMode()) {
+            // All Flush keeps the blocking cycle in runAllFlushCycle(); nothing is toggled per attack here.
+            blocking = hasTarget && wantsBlock()
+            return
+        }
+
         val player = mc.thePlayer
         val held = player.heldItem
         val sword = held?.item is ItemSword
@@ -325,50 +516,11 @@ class KillAura: Module() {
         blocking = true
     }
 
-    /** Releases the server-side block with C07 and, in Dual mode, gives the hotbar slot back to the player. */
+    /** Releases the server-side block with C07. */
     private fun stopBlocking() {
         mc.thePlayer.itemInUseCount = 0
         sendReleaseUseItem()
-        if (unblockMode.equals("Dual", true)) {
-            SilentHotbar.resetSlot(this, true)
-        }
         blocking = false
-    }
-
-    /**
-     * Picks which sword to hold for the next Dual attack.
-     *
-     * Dual never swaps to an empty or non-sword slot: the C02 right after the C09 is resolved by
-     * the server against whatever slot is currently held, so switching to an empty slot or an
-     * unrelated item produced a weakened/bare-hand attack — that was the old Switch/Empty
-     * "no damage" bug. Switching to the other sword keeps sword damage while still giving the
-     * server a different `InventoryPlayer.getCurrentItem()` reference for `itemInUse`.
-     *
-     * Returns -1 if a second sword does not exist (caller falls back to C07).
-     */
-    private fun otherSwordSlot(): Int {
-        val inventory = mc.thePlayer.inventory
-        val current = SilentHotbar.currentSlot
-        var best = -1
-        var second = -1
-        var bestScore = -1.0
-        var secondScore = -1.0
-        for (i in 0 until 9) {
-            val stack = inventory.getStackInSlot(i) ?: continue
-            if (stack.item !is ItemSword) continue
-            val score = AutoSword.swordScore(stack)
-            if (score > bestScore) {
-                second = best
-                secondScore = bestScore
-                best = i
-                bestScore = score
-            } else if (score > secondScore) {
-                second = i
-                secondScore = score
-            }
-        }
-        if (best < 0 || second < 0) return -1
-        return if (best != current) best else second
     }
 
     private fun sendReleaseUseItem() {
@@ -379,6 +531,125 @@ class KillAura: Module() {
                 EnumFacing.DOWN
             )
         )
+    }
+
+    private fun isFlushIntercepting(): Boolean =
+        allFlushMode() && blocking && isHoldingSword()
+
+    private fun isHoldingSword(): Boolean = mc.thePlayer?.heldItem?.item is ItemSword
+
+    @EventTarget
+    fun onPacket(event: PacketEvent) {
+        if (event.packetType == PacketEvent.PacketType.Recieve) {
+            if (event.packet is S08PacketPlayerPosLook) {
+                lastLagAt = System.currentTimeMillis()
+            }
+            return
+        }
+        if (!allFlushMode()) {
+            // Mode switched away mid-fight: release anything still buffered instead of freezing it.
+            if (queuedPackets.isNotEmpty()) flushPackets()
+            return
+        }
+        val player = mc.thePlayer
+        if (player == null || mc.theWorld == null || player.isDead || mc.isSingleplayer || player.ticksExisted < 50) {
+            flushPackets()
+            return
+        }
+        if (isFlushIntercepting()) {
+            val packet = event.packet
+            if (packet !is C00PacketKeepAlive && isValidQueuePacket(packet)) {
+                queuedPackets.addLast(packet)
+                event.isCancelled = true
+            }
+        } else if (queuedPackets.isNotEmpty()) {
+            flushPackets()
+        }
+    }
+
+    private fun isValidQueuePacket(packet: Packet<*>): Boolean =
+        packet !is C00PacketKeepAlive &&
+                packet !is C00Handshake &&
+                packet !is C00PacketServerQuery &&
+                packet !is C01PacketPing &&
+                packet !is C00PacketLoginStart &&
+                packet !is C01PacketEncryptionResponse
+
+    private fun runAllFlushCycle() {
+        mc.thePlayer ?: return
+        flushTicks++
+        val want = wantsBlock() && isHoldingSword()
+        blocking = want
+        if (!want) {
+            if (wasBlocking) releaseBlock(silent = false)
+            wasBlocking = false
+            flushPackets()
+            return
+        }
+        // Setback received recently: stop blocking and release the buffered batch immediately instead
+        // of keeping the server waiting for packets while our position was rolled back.
+        if (System.currentTimeMillis() - lastLagAt <= 200L) {
+            if (wasBlocking) releaseBlock(silent = false)
+            wasBlocking = false
+            flushPackets()
+            return
+        }
+        val cycle = abTicks.toInt().coerceAtLeast(2)
+        when (flushTicks % cycle) {
+            0 -> {
+                allFlushUseItem()
+                flushPackets()
+            }
+            1 -> releaseBlock(silent = false)
+        }
+        if (flushTicks % cycle == cycle - 1) {
+            wasBlocking = true
+        }
+    }
+
+    /** Queues the use-item (block) request at the tail of the batch so it ships right after the release/attacks. */
+    private fun allFlushUseItem() {
+        val player = mc.thePlayer ?: return
+        val held = player.heldItem ?: return
+        player.itemInUseCount = held.maxItemUseDuration
+        queuedPackets.addLast(
+            C08PacketPlayerBlockPlacement(BlockPos(-1, -1, -1), 255, held, 0f, 0f, 0f)
+        )
+    }
+
+    private fun releaseBlock(silent: Boolean) {
+        val player = mc.thePlayer ?: return
+        val packet = C07PacketPlayerDigging(
+            C07PacketPlayerDigging.Action.RELEASE_USE_ITEM,
+            BlockPos.ORIGIN,
+            EnumFacing.DOWN
+        )
+        if (silent) {
+            sendNoEvent(packet)
+        } else if (isFlushIntercepting()) {
+            // Still in the blocking window: buffer the release so it ships inside the next flush batch.
+            queuedPackets.addLast(packet)
+        } else {
+            flushPackets()
+            mc.netHandler.addToSendQueue(packet)
+        }
+        player.itemInUseCount = 0
+        wasBlocking = false
+    }
+
+    private fun flushPackets() {
+        while (queuedPackets.isNotEmpty()) {
+            sendNoEvent(queuedPackets.removeFirst())
+        }
+    }
+
+    private fun sendNoEvent(packet: Packet<*>) {
+        val network = mc.netHandler.networkManager
+        if (network is INetworkManager) {
+            network.sendPacketNoEvent(packet)
+        } else {
+            mc.netHandler.addToSendQueue(packet)
+        }
     }
 
     private fun hurtTimeOk(entity: EntityLivingBase): Boolean {
@@ -403,10 +674,9 @@ class KillAura: Module() {
             // targets is already priority-sorted, so taking the head keeps the best ones.
             val limit = multiTargets.toInt()
             val hittable = targets
-                .filter { hurtTimeOk(it) && serverSideCanHit(it) }
+                .filter { hurtTimeOk(it) && inDamageWindow(it) && serverSideCanHit(it) }
                 .let { if (limit > 0 && it.size > limit) it.subList(0, limit) else it }
             if (hittable.isEmpty()) {
-                markMiss()
                 return false
             }
             if (shouldDelayClick(MovingObjectPosition.MovingObjectType.ENTITY)) return false
@@ -419,6 +689,7 @@ class KillAura: Module() {
 
         val t = target ?: return false
         if (!hurtTimeOk(t)) return false
+        if (!inDamageWindow(t)) return false
         if (!serverSideCanHit(t)) {
             markMiss()
             return false
@@ -450,22 +721,10 @@ class KillAura: Module() {
     }
 
     private fun unBlockForAttack() {
+        // All Flush never unblocks for an attack: the C02 is buffered with all other packets and
+        // delivered in the same batch as the re-block use-item packet.
+        if (allFlushMode()) return
         if (!blocking) return
-        val player = mc.thePlayer
-        player.itemInUseCount = 0
-
-        if (unblockMode.equals("Dual", true)) {
-            val other = otherSwordSlot()
-            if (other >= 0) {
-                // Single C09 to the other sword: the server evaluates the C02 in this same tick
-                // against that sword (not an empty/non-sword slot), and EntityPlayer.onUpdate sees
-                // a different ItemStack reference, which clears itemInUse.
-                SilentHotbar.selectSlotSilently(this, other, immediate = true, resetManually = true)
-                blocking = false
-                return
-            }
-        }
-
         stopBlocking()
     }
 
@@ -476,18 +735,41 @@ class KillAura: Module() {
     private fun attackRange(): Double =
         (range - if (mc.thePlayer.isSprinting) rangeSprintReduction else 0.0).coerceAtLeast(0.1)
 
-    private fun serverSideCanHit(entity: EntityLivingBase): Boolean {
+    private fun currentRotation(): Rotation = RotationManager.getRotation()
+
+    private fun serverSideCanHit(entity: EntityLivingBase, rotation: Rotation = currentRotation()): Boolean {
         val dist = attackRange()
         if (mc.thePlayer.getDistanceToEntityBox(entity) > dist) return false
         if (!raycastCheck) return true
-        val rotation = if (RotationManager.isActive()) RotationManager.getLastRotation() else RotationManager.getRotation()
-        return raycast(rotation, dist) === entity
+        if (raycast(rotation, dist) === entity) return true
+        return raycastTolerant(entity, rotation, dist)
+    }
+
+    /**
+     * Fallback for when the strict raycast is stopped by grass, leaves, another entity or the target's
+     * own border: accept the hit if the look ray still crosses the slightly inflated target box inside
+     * reach and no block sits closer to the eye than that box.
+     */
+    private fun raycastTolerant(entity: EntityLivingBase, rotation: Rotation, range: Double): Boolean {
+        val player = mc.thePlayer
+        val world = this.world ?: return false
+        val eye = player.getPositionEyes(1.0f)
+        val look = RotationUtils.getVectorForRotation(rotation)
+        val end = eye.addVector(look.xCoord * range, look.yCoord * range, look.zCoord * range)
+
+        val blockHit = if (hitThroughBlocks) null else world.rayTraceBlocks(eye, end, false, true, false)
+        val blockDistance = if (blockHit == null) range else eye.distanceTo(blockHit.hitVec)
+
+        val box = entity.entityBoundingBox.expand(HIT_TOLERANCE, HIT_TOLERANCE, HIT_TOLERANCE)
+        val intercept = box.calculateIntercept(eye, end) ?: return false
+        return eye.distanceTo(intercept.hitVec) <= blockDistance + 0.05
     }
 
     private fun attackEntity(entity: EntityLivingBase) {
         mc.thePlayer.swingItem()
         AttackEvent(entity).call()
         mc.thePlayer.sendQueue.addToSendQueue(C02PacketUseEntity(entity, C02PacketUseEntity.Action.ATTACK))
+        attackWaitTicks[entity.entityId] = ATTACK_WAIT_TICKS
         val player = mc.thePlayer
         if (entity is EntityPlayer && player.isSprinting) {
             val keepSprint = KeepSprint.isActive()
@@ -501,9 +783,8 @@ class KillAura: Module() {
     }
 
     private fun updateRotation(entity: EntityLivingBase): Boolean {
-        val dist = attackRange()
         val rotation = adaptiveAim(entity)
-        if (raycastCheck && raycast(rotation, dist) !== entity) {
+        if (raycastCheck && !serverSideCanHit(entity, rotation)) {
             return false
         }
 
@@ -514,7 +795,7 @@ class KillAura: Module() {
                 RotationManager.setRotations(
                     rotation,
                     speed,
-                    { rot -> raycast(rot, dist) === entity },
+                    { rot -> serverSideCanHit(entity, rot) },
                     RotationPriority.High,
                     hold
                 )
@@ -530,16 +811,17 @@ class KillAura: Module() {
     private fun adaptiveAim(entity: EntityLivingBase): Rotation {
         val dist = attackRange()
         val normal = aimAt(entity)
-        if (!raycastCheck || raycast(normal, dist) === entity) return normal
+        if (!raycastCheck || serverSideCanHit(entity, normal)) return normal
 
         val box = entity.entityBoundingBox
         val width = box.maxX - box.minX
         val height = box.maxY - box.minY
         val depth = box.maxZ - box.minZ
-        val dx = if (prediction) entity.posX - entity.lastTickPosX else 0.0
-        val dyOff = if (prediction) entity.posY - entity.lastTickPosY else 0.0
-        val dz = if (prediction) entity.posZ - entity.lastTickPosZ else 0.0
-        if (dx * dx + dz * dz > 16.0 || Math.abs(dyOff) > 4.0) {
+        val offset = predictionOffset(entity)
+        val dx = offset[0]
+        val dyOff = offset[1]
+        val dz = offset[2]
+        if (dx * dx + dz * dz > 16.0 || abs(dyOff) > 4.0) {
             return normal
         }
 
@@ -568,12 +850,10 @@ class KillAura: Module() {
     private fun aimAt(entity: EntityLivingBase): Rotation {
         val box = entity.entityBoundingBox
         val player = mc.thePlayer
-        var dx = if (prediction) entity.posX - entity.lastTickPosX else 0.0
-        var dyOff = if (prediction) entity.posY - entity.lastTickPosY else 0.0
-        var dz = if (prediction) entity.posZ - entity.lastTickPosZ else 0.0
-        if (dx * dx + dz * dz > 16.0 || Math.abs(dyOff) > 4.0) {
-            dx = 0.0; dyOff = 0.0; dz = 0.0
-        }
+        val offset = predictionOffset(entity)
+        val dx = offset[0]
+        val dyOff = offset[1]
+        val dz = offset[2]
         val px = entity.posX + dx
         val py = entity.posY + dyOff
         val pz = entity.posZ + dz

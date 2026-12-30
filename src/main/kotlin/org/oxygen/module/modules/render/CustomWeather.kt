@@ -5,6 +5,8 @@ import net.minecraft.util.BlockPos
 import org.oxygen.annotations.EventTarget
 import org.oxygen.annotations.ModuleInfo
 import org.oxygen.event.events.TickEvent
+import org.oxygen.graphics.compat.OptifineShaders
+import org.oxygen.graphics.render3d.effects.WeatherPostProcessor
 import org.oxygen.module.Category
 import org.oxygen.module.Module
 import java.util.Random
@@ -22,10 +24,13 @@ import kotlin.math.sin
  * - thunder mode spawns client-only [EntityLightningBolt] instances (remote-world path: vanilla
  *   bolt renderer, sky flash and thunder sound only; no fire, block changes or entity damage)
  * - fog, sky, cloud and sun brightness use the same visual strength as vanilla weather
+ * - OptiFine shaderpacks also read the client world's visual rain strength in `Shaders.beginRender`,
+ *   so shader `rainStrength` / `wetness` uniforms (wet ground, puddles, rain darkening) follow it
  *
- * Only visual read points are redirected through [MixinEntityRendererWeather],
- * [MixinRenderGlobalWeather] and [MixinWorldWeather]. World weather fields, [net.minecraft.world.World.isRaining],
- * `isRainingAt` and real weather/entity packets are never touched, so nothing reacts on the world.
+ * Only client visual read points are redirected through [MixinEntityRendererWeather] and
+ * [MixinWorldWeather]. Real weather fields and [net.minecraft.world.World.isRaining],
+ * `isRainingAt`, `isThundering` keep their actual server-weather meaning, so nothing reacts on the
+ * world and server-side logic (including the integrated server) is untouched.
  */
 @ModuleInfo(name = "CustomWeather", category = Category.Render)
 class CustomWeather : Module() {
@@ -38,6 +43,23 @@ class CustomWeather : Module() {
     private val lightningEnabled by booleanSetting(
         "Lightning", true,
         visible = { mode.equals("Thunder", true) }
+    )
+    private val wetGround by booleanSetting(
+        "WetGround", true,
+        visible = { !mode.equals("Snow", true) }
+    )
+    private val reflections by numberSetting(
+        "Reflections", 85.0, 0.0, 100.0, 5.0,
+        visible = { wetGround && !mode.equals("Snow", true) }
+    )
+    private val fogEffect by booleanSetting("Fog", true)
+    private val fogDensity by numberSetting(
+        "FogDensity", 100.0, 10.0, 250.0, 10.0,
+        visible = { fogEffect }
+    )
+    private val fogHeight by numberSetting(
+        "FogHeight", 1.5, 0.4, 4.0, 0.1,
+        visible = { fogEffect }
     )
 
     private val rng = Random()
@@ -162,5 +184,25 @@ class CustomWeather : Module() {
         /** Fixed precipitation temperature for rain/snow column selection; NaN when inactive. */
         @JvmStatic
         fun forcedTemperature(): Float = activeInstance?.currentForcedTemperature() ?: Float.NaN
+
+        /** Called at EntityRenderer.renderWorldPass HEAD (pass 2) to bind the capture FBO if needed. */
+        @JvmStatic
+        fun onWorldPassBegin() {
+            if (OptifineShaders.isActive()) return
+            val cw = activeInstance ?: return
+            val rain = cw.rainLerp(1f).coerceIn(0f, 1f)
+            if (rain <= 0.01f) return
+            val snow = cw.mode.equals("Snow", true)
+            val reflection = if (cw.wetGround && !snow) (cw.reflections / 100.0).toFloat().coerceIn(0f, 1f) else 0f
+            val fog = if (cw.fogEffect) (cw.fogDensity / 100.0).toFloat().coerceIn(0f, 2.5f) else 0f
+            val fogHeight = cw.fogHeight.toFloat()
+            if (reflection <= 0f && fog <= 0f) return
+            WeatherPostProcessor.beginCapture(rain, reflection, fog, fogHeight)
+        }
+
+        @JvmStatic
+        fun onWorldPassEnd(partialTicks: Float) {
+            WeatherPostProcessor.endCaptureAndComposite(partialTicks)
+        }
     }
 }

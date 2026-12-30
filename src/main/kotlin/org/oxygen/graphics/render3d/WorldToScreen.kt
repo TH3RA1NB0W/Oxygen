@@ -111,6 +111,17 @@ object WorldToScreen {
     fun projectWorldInto(wx: Double, wy: Double, wz: Double, out: FloatArray): Boolean =
         projectCameraRelInto(wx - viewerX, wy - viewerY, wz - viewerZ, out)
 
+
+    /** Copies the captured camera modelview matrix (column-major) for post-process shaders. */
+    fun copyModelView(out: FloatArray) {
+        if (out.size >= 16 && valid) System.arraycopy(modelView, 0, out, 0, 16)
+    }
+
+    /** Copies the captured projection matrix (column-major) for post-process shaders. */
+    fun copyProjection(out: FloatArray) {
+        if (out.size >= 16 && valid) System.arraycopy(projection, 0, out, 0, 16)
+    }
+
     /** Interpolates an entity's position at [partialTicks] and projects its center+offset. */
     fun projectEntityInto(entity: net.minecraft.entity.Entity, partialTicks: Float, yOffset: Double, out: FloatArray): Boolean {
         val wx = entity.lastTickPosX + (entity.posX - entity.lastTickPosX) * partialTicks

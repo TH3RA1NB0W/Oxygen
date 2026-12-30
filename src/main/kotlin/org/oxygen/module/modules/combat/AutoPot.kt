@@ -40,6 +40,9 @@ class AutoPot : Module() {
 
     private var lastPottedSlot = 0
 
+    /** True while a potion is actively being used (also checked by Step to yield during potting). */
+    fun isPotting(): Boolean = rotated || jumping
+
     override fun onDisable() {
         InventoryActionLock.clearOwner(this)
     }

@@ -276,6 +276,12 @@ public abstract class MixinEntityPlayerSP extends AbstractClientPlayer implement
 		MotionEvent pre = new MotionEvent(MotionEvent.MotionType.PRE, this.rotationYaw, this.rotationPitch, this.onGround,
 				this.posX, this.posY, this.posZ);
 		pre.call();
+		if (pre.isCancelled()) {
+			MotionEvent cancelledPost = new MotionEvent(MotionEvent.MotionType.POST, this.rotationYaw, this.rotationPitch,
+					this.onGround, this.posX, this.posY, this.posZ);
+			cancelledPost.call();
+			return;
+		}
 
 		boolean flag = this.isSprinting();
 
@@ -467,7 +473,7 @@ public abstract class MixinEntityPlayerSP extends AbstractClientPlayer implement
 
 			StepEvent eventStep = new StepEvent(StepEvent.StepType.PRE, this.stepHeight);
 			eventStep.call();
-			if (this.stepHeight > 0.0F && flag1 && (d3 != x || d5 != z)) {
+			if (!eventStep.isCancelled() && this.stepHeight > 0.0F && flag1 && (d3 != x || d5 != z)) {
 
 				double d11 = x;
 				double d7 = y;
@@ -550,8 +556,10 @@ public abstract class MixinEntityPlayerSP extends AbstractClientPlayer implement
 					this.setEntityBoundingBox(axisalignedbb3);
 				}
 
-				StepEvent eventStep2 = new StepEvent(StepEvent.StepType.POST, 1D + y);
-				eventStep2.call();
+				if (!eventStep.isCancelled()) {
+					StepEvent eventStep2 = new StepEvent(StepEvent.StepType.POST, 1D + y);
+					eventStep2.call();
+				}
 			}
 
 			this.worldObj.theProfiler.endSection();

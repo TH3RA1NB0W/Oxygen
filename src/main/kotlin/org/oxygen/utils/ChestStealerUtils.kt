@@ -28,6 +28,9 @@ object ChestStealerUtils {
 
     fun loot(container: ContainerChest, player: EntityPlayerSP): Boolean {
         val module = module() ?: return false
+        // windowClick predicts locally through player.openContainer; if that is not this chest the
+        // click would be applied to the wrong container client-side while the server rejects it.
+        if (player.openContainer !== container) return false
         if (!timer.delay(module.lootDelay)) return false
         if (!InventoryActionLock.canAct(module)) return false
 

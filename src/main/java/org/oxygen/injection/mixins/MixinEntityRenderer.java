@@ -3,6 +3,7 @@ package org.oxygen.injection.mixins;
 import org.oxygen.event.events.Render3DEvent;
 import org.oxygen.event.events.RenderFrameEvent;
 import org.oxygen.graphics.render3d.WorldRenderer3D;
+import org.oxygen.module.modules.render.CustomWeather;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -44,6 +45,13 @@ public abstract class MixinEntityRenderer {
 		new RenderFrameEvent(partialTicks).call();
 	}
 
+	@Inject(method = "renderWorldPass", at = {@At("HEAD")})
+	private void oxygen$weatherPostBegin(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
+		if (pass == 2) {
+			CustomWeather.onWorldPassBegin();
+		}
+	}
+
 	@Inject(method = "renderWorldPass", at = {@At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;disableFog()V", shift = At.Shift.AFTER) })
 	private void eventRender3D(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
 		WorldRenderer3D.beginWorld(partialTicks);
@@ -73,9 +81,20 @@ public abstract class MixinEntityRenderer {
 	 * before HUD/GUI drawing) if the OptiFine hook above did not run. No-op when nothing is pending,
 	 * which is the normal case for both vanilla and a matched OptiFine endRender hook.
 	 */
+	@Inject(
+		method = "renderWorldPass",
+		at = {@At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/GlStateManager;clear(I)V", ordinal = 1, shift = At.Shift.BEFORE)}
+	)
+	private void oxygen$weatherPostComposite(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
+		// Composite before vanilla clears the depth buffer for the hand pass; otherwise the captured
+		// depth texture is wiped to 1.0 and the post-process loses all world depth information.
+		CustomWeather.onWorldPassEnd(partialTicks);
+	}
+
 	@Inject(method = "renderWorldPass", at = {@At("RETURN")})
 	private void oxygen$flushDeferredAfterWorldPass(int pass, float partialTicks, long finishTimeNano, CallbackInfo callbackInfo) {
 		WorldRenderer3D.flushDeferred();
+		CustomWeather.onWorldPassEnd(partialTicks);
 	}
 
 	/** Last-resort safety net (after HUD/GUI) for frames whose world pass aborted before the hook above. */

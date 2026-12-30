@@ -1,5 +1,6 @@
 package org.oxygen.injection.mixins;
 
+import org.oxygen.module.modules.player.ChestStealer;
 import org.oxygen.utils.Helper;
 import org.oxygen.Oxygen;
 import org.oxygen.event.events.ClickMouseEvent;
@@ -28,6 +29,13 @@ public class MixinMinecraft {
 
     @Shadow
     public GuiScreen currentScreen;
+
+    @Inject(method = "displayGuiScreen", at = @At("HEAD"))
+    private void oxygen$releaseSilentChest(GuiScreen screen, CallbackInfo callbackInfo) {
+        if (screen != null) {
+            ChestStealer.handleScreenOpening();
+        }
+    }
 
     @Shadow
     public EntityPlayerSP thePlayer;
