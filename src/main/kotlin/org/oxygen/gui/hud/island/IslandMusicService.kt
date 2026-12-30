@@ -9,17 +9,6 @@ import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/**
- * Polls the OS "now playing" service so the Island "Music" card has data on Java 8 (Epsilon uses the
- * Java 22 FFM API, unavailable here; a bundled short-lived helper process is used instead):
- *  - Windows: PowerShell helper [smtc.ps1] queries SMTC through WinRT.
- *  - Linux: POSIX sh helper [mpris.sh] queries MPRIS over D-Bus (`playerctl`, falling back to `gdbus`).
- *  - Other systems: no polling thread is started; [current] stays null and the Music card is hidden.
- *
- * Failed queries simply leave [current] null. When a helper reports that the platform feature is
- * unavailable (exit code 2) or its host process cannot be started repeatedly, polling stops instead
- * of respawning the helper forever.
- */
 object IslandMusicService {
 
     data class Track(val title: String, val artist: String, val album: String, val source: String) {

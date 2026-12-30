@@ -13,15 +13,6 @@ import org.oxygen.module.Category
 import org.oxygen.module.Module
 import kotlin.math.floor
 
-/**
- * Port of Exhibition's Jesus: walk / run on the surface of water and lava.
- *
- * - [modifyLiquidCollision] gives liquid blocks a full-block collision box just below the player's
- *   feet while walking on them, so the player stands on the surface instead of sinking.
- * - The motion hook keeps the player from falling into liquids (resets fallDistance and floats up
- *   when submerged), stops sprinting once on liquid, alternates the reported onGround flag over lava
- *   and cancels the movement packet when standing still on lava.
- */
 @ModuleInfo(name = "Jesus", category = Category.Movement)
 class Jesus : Module() {
 

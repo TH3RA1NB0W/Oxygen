@@ -596,7 +596,8 @@ class InvManager : Module() {
         val item = stack.item
         if (item !is ItemPotion) return false
         if (!ItemPotion.isSplash(stack.metadata)) return false
-        for (effect in item.getEffects(stack)) {
+        val effects = item.getEffects(stack) ?: return false
+        for (effect in effects) {
             val id = effect.potionID
             if (id == Potion.poison.id || id == Potion.harm.id ||
                 id == Potion.moveSlowdown.id || id == Potion.weakness.id

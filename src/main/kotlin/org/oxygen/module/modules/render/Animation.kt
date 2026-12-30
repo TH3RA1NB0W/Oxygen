@@ -32,8 +32,9 @@ class Animation : Module() {
                 GlStateManager.translate(-1.0f, if (mc.thePlayer.isSneaking) -0.1f else -0.2f, 0.2f)
             }
             "exhibition" -> {
+                GlStateManager.translate(-0.1, 0.15, 0.0)
                 GlStateManager.translate(0.56f, -0.52f, -0.71999997f)
-                GlStateManager.translate(0.0f, equipProgress / 2 * -0.6f, 0.0f)
+                GlStateManager.translate(0.0f, (equipProgress / 2) * -0.6f, 0.0f)
                 GlStateManager.rotate(45.0f, 0.0f, 1.0f, 0.0f)
                 val f = MathHelper.sin(swingProgress * swingProgress * Math.PI.toFloat())
                 val f1 = MathHelper.sin(MathHelper.sqrt_float(swingProgress) * Math.PI.toFloat())

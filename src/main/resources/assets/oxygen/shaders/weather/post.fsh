@@ -1,7 +1,5 @@
 #version 120
 
-#define MIST_STEPS 8
-
 // No-shader weather post-process: wet ground SSR reflections, puddles, ripples and rainy fog.
 // Inputs are the captured world color + depth textures from WeatherPostProcessor.
 
@@ -50,13 +48,14 @@ vec3 viewPosFromDepth(vec2 uv, float depth) {
     return v.xyz / max(v.w, 0.00001);
 }
 
-// Wispy 3D-ish noise for the ground mist: layered world-XZ noise that curls slightly with height.
+// Wispy 3D-ish noise for the ground mist: smooth world-XZ noise with only a slight vertical curl.
+// Frequencies stay low and the highest octave is gone on purpose: high-frequency detail aliases along
+// the low step count and makes the layer shimmer while the camera moves.
 float mistNoise(vec3 p, float drift) {
     vec2 q = p.xz + vec2(drift * 0.24, drift * 0.11);
-    float a = valueNoise(q * 0.55 + vec2(p.y * 0.45, 0.0));
-    float b = valueNoise(q * 1.45 + vec2(13.1, -7.7) + vec2(p.y * 0.9, p.y * 0.35));
-    float c = valueNoise(q * 3.15 + vec2(-4.3, 9.2));
-    return a * 0.56 + b * 0.30 + c * 0.14;
+    float a = valueNoise(q * 0.40 + vec2(p.y * 0.35, 0.0));
+    float b = valueNoise(q * 0.95 + vec2(13.1, -7.7) + vec2(p.y * 0.45, p.y * 0.18));
+    return a * 0.68 + b * 0.32;
 }
 
 vec3 worldPosFromView(vec3 vp) {
@@ -76,6 +75,12 @@ void main() {
     float rawDepth = texture2D(sceneDepth, uv).r;
     vec4 scene = texture2D(sceneColor, uv);
     vec3 viewPos = viewPosFromDepth(uv, rawDepth);
+    // The captured modelview is the feet-relative camera matrix (rotation + eye-height offset), so
+    // the modelview origin maps to the eye offset from the player's feet. cameraPos is the feet
+    // position; adding that offset gives the real eye position the projection was built from.
+    // Using cameraPos.y directly put the mist slab ~1.6 blocks off the eye and showed the fog above
+    // the crosshair instead of on the ground.
+    vec3 eyePos = cameraPos + (invModelView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     vec3 upView = normalize((modelView * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
     vec3 color = scene.rgb;
     float viewDist = length(viewPos);
@@ -180,54 +185,64 @@ void main() {
         }
     }
 
-    // Ground mist (dry-ice style): a thin world-space slab of drifting fog above the player's feet.
-    // It is ray-marched only across the part of the view ray that sits inside the slab, so it hugs
-    // the ground, stays patchy and transparent, and gets occluded by terrain / stays out of the sky.
-    if (fogDensity > 0.001 && fogHeight > 0.05) {
+    // Ground mist (dry-ice style): a world-space slab resting on the local ground, evaluated along the
+    // view ray. The vertical density profile pow(1-h, 1.6) is integrated analytically over the in-slab
+    // segment, and the wisp noise is averaged at three fixed world positions along that segment, so the
+    // layer keeps a volumetric read (rays pass through fog in front of surfaces, grazing rays collect
+    // more, wisps vary with depth) while every input is a smooth, bounded function of the camera: no
+    // ray-step aliasing, no per-pixel depth jitter, no opaque sheet.
+    if (fogDensity > 0.001 && fogHeight > 0.1) {
         if (rawDepth < 0.9999 && viewDist > 0.05) {
             vec3 endWorld = worldPosFromView(viewPos);
+            vec3 rayDir = normalize((invModelView * vec4(normalize(viewPos), 0.0)).xyz);
             // Anchor to the local surface when it sits below the reference ground (valleys, water,
-            // lower terrain) so the mist hugs the blocks there too, but never lift above it.
-            float baseY = min(fogBaseY, floor(endWorld.y));
+            // lower terrain); the +0.05 bias keeps block tops (y = integer +/- depth error) stable.
+            float baseY = min(fogBaseY, floor(endWorld.y + 0.05));
             float topY = baseY + fogHeight;
 
-            float dy = endWorld.y - cameraPos.y;
-            float t0 = 0.0;
-            float t1 = 1.0;
-            if (abs(dy) < 0.0001) {
-                if (cameraPos.y < baseY || cameraPos.y > topY) {
-                    t1 = 0.0;
+            float s0 = 0.0;
+            float s1 = viewDist;
+            float dirY = rayDir.y;
+            if (abs(dirY) < 0.0001) {
+                if (eyePos.y < baseY || eyePos.y > topY) {
+                    s1 = 0.0;
                 }
             } else {
-                float ta = (baseY - cameraPos.y) / dy;
-                float tb = (topY - cameraPos.y) / dy;
-                t0 = max(t0, min(ta, tb));
-                t1 = min(t1, max(ta, tb));
+                float ta = (baseY - eyePos.y) / dirY;
+                float tb = (topY - eyePos.y) / dirY;
+                s0 = max(0.0, min(ta, tb));
+                s1 = min(viewDist, max(ta, tb));
             }
 
-            if (t1 > t0) {
-                float segLen = (t1 - t0) * viewDist;
-                float stepLen = segLen / MIST_STEPS;
-                float trans = 1.0;
-                vec3 accum = vec3(0.0);
-                vec3 mistColor = mix(fogColor, vec3(0.82, 0.88, 0.96), 0.42);
-                float patchLo = 0.40 - 0.10 * wetness;
-                float patchHi = 0.78 - 0.08 * wetness;
-                for (int i = 0; i < MIST_STEPS; i++) {
-                    float tt = t0 + (float(i) + 0.5) / float(MIST_STEPS) * (t1 - t0);
-                    vec3 p = mix(cameraPos, endWorld, tt);
-                    float h = clamp((p.y - baseY) / fogHeight, 0.0, 1.0);
-                    // Dense near the ground, feathering out toward the top of the slab.
-                    float profile = pow(1.0 - h, 1.6);
-                    float patch = smoothstep(patchLo, patchHi, mistNoise(p, time));
-                    float dens = profile * patch * fogDensity * 1.15;
-                    if (dens > 0.001) {
-                        float a = 1.0 - exp(-dens * stepLen);
-                        accum += mistColor * a * trans;
-                        trans *= 1.0 - a;
-                    }
+            if (s1 > s0) {
+                float y0 = eyePos.y + dirY * s0;
+                float y1 = eyePos.y + dirY * s1;
+                float ua = clamp((topY - y0) / fogHeight, 0.0, 1.0);
+                float ub = clamp((topY - y1) / fogHeight, 0.0, 1.0);
+                float slope = dirY / fogHeight;
+                float pathLen;
+                if (abs(slope) > 0.001) {
+                    // integral of pow(u, 1.6) ds along the ray, u linear in s
+                    pathLen = (pow(ua, 2.6) - pow(ub, 2.6)) / (2.6 * slope);
+                } else {
+                    pathLen = (s1 - s0) * pow((ua + ub) * 0.5, 1.6);
                 }
-                color = color * trans + accum;
+                pathLen = clamp(pathLen, 0.0, 5.0);
+
+                vec3 pA = eyePos + rayDir * mix(s0, s1, 0.2);
+                vec3 pB = eyePos + rayDir * mix(s0, s1, 0.5);
+                vec3 pC = eyePos + rayDir * mix(s0, s1, 0.8);
+                float n = mistNoise(pA, time) * 0.30
+                        + mistNoise(pB, time) * 0.40
+                        + mistNoise(pC, time) * 0.30;
+                float patch = smoothstep(0.40 - 0.10 * wetness, 0.78 - 0.08 * wetness, n);
+
+                float distFade = 1.0 - smoothstep(26.0, 56.0, viewDist);
+                float opticalDepth = pathLen * patch * distFade * fogDensity * 0.42;
+                float mist = 1.0 - exp(-max(opticalDepth, 0.0));
+                mist = clamp(mist, 0.0, 0.68);
+                vec3 mistColor = mix(fogColor, vec3(0.82, 0.88, 0.96), 0.42);
+                color = mix(color, mistColor, mist);
             }
         }
     }

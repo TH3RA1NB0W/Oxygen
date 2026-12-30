@@ -166,7 +166,7 @@ class AutoPot : Module() {
                         continue
                     }
 
-                    val effects = pot.getEffects(stack)
+                    val effects = pot.getEffects(stack) ?: continue
 
                     for (effect in effects) {
                         if (mc.thePlayer.health < health.value && ((heal.value && effect.potionID == Potion.heal.id) || (regen.value && effect.getPotionID() == Potion.regeneration.id && !hasEffect(
@@ -186,7 +186,7 @@ class AutoPot : Module() {
                         continue
                     }
 
-                    val effects = item.getEffects(stack)
+                    val effects = item.getEffects(stack) ?: continue
 
                     for (effect in effects) {
                         if (effect.potionID == Potion.moveSpeed.id && speed.value
@@ -203,7 +203,9 @@ class AutoPot : Module() {
         val item = stack.item
         if (item !is ItemPotion) return false
         val splash = ItemPotion.isSplash(stack.metadata)
-        for (effect in item.getEffects(stack)) {
+        // ItemPotion.getEffects is nullable for unknown/custom metadata (servers use it for GUI items).
+        val effects = item.getEffects(stack) ?: return false
+        for (effect in effects) {
             val id = effect.potionID
             if (id == Potion.heal.id && heal.value && splash) return true
             if (id == Potion.regeneration.id && regen.value && splash) return true

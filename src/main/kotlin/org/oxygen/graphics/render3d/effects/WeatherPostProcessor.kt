@@ -61,6 +61,9 @@ object WeatherPostProcessor {
     private var paramFog = 0f
     private var paramFogHeight = 1.5f
 
+    /** Smoothed world Y the mist layer rests on, so stepping across block heights does not snap the fog. */
+    private var smoothedFogBaseY = Double.NaN
+
     private val modelView = FloatArray(16)
     private val projection = FloatArray(16)
     private val invProjection = FloatArray(16)
@@ -176,7 +179,7 @@ object WeatherPostProcessor {
             shader.uniform1f("reflectionStrength", reflection)
             shader.uniform1f("fogDensity", fog)
             shader.uniform1f("fogHeight", paramFogHeight)
-            shader.uniform1f("fogBaseY", groundBaseY().toFloat())
+            shader.uniform1f("fogBaseY", smoothedGroundBaseY().toFloat())
             shader.uniform1f("time", ((System.nanoTime() / 1_000_000L) % 3_600_000L) / 1000f)
 
             GL11.glBegin(GL11.GL_QUADS)
@@ -244,6 +247,22 @@ object WeatherPostProcessor {
         GlStateManager.matrixMode(GL11.GL_PROJECTION)
         GlStateManager.popMatrix()
         GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit)
+    }
+
+    /**
+     * Eases [groundBaseY] towards the current support height. Stepping up/down blocks would otherwise
+     * jump the whole reference layer by a block in one frame (visible as ground fog flicker); teleports
+     * (large delta) snap instead of sliding across the map.
+     */
+    private fun smoothedGroundBaseY(): Double {
+        val target = groundBaseY()
+        val current = smoothedFogBaseY
+        if (current.isNaN() || Math.abs(target - current) > 5.0) {
+            smoothedFogBaseY = target
+        } else {
+            smoothedFogBaseY = current + (target - current) * 0.22
+        }
+        return smoothedFogBaseY
     }
 
     /**

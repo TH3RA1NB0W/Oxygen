@@ -13,11 +13,6 @@ import org.oxygen.module.Module
 import org.oxygen.module.modules.combat.AutoPot
 import org.oxygen.utils.timer.DelayTimer
 
-/**
- * Port of Exhibition's Step: briefly raises stepHeight to a full block while moving into a ledge and,
- * once the move has stepped up, sends the 0.42 / 0.7532 vertical position offsets that keep the
- * climb legitimate on 1.8.9 servers.
- */
 @ModuleInfo(name = "Step", category = Category.Movement)
 class Step : Module() {
 

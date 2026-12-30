@@ -2,6 +2,7 @@ package org.oxygen.gui.hud.elements
 
 import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.client.gui.inventory.GuiChest
+import org.oxygen.Oxygen
 import org.oxygen.gui.hud.HudElement
 import org.oxygen.managers.HudManager
 
@@ -33,7 +34,7 @@ object ChestLootHudElement : HudElement("chestloot", "ChestLoot", defaultVisible
         if (mc.currentScreen != null) {
             return false
         }
-        return renderer.render(sr)
+        return safeRender(sr)
     }
 
     /** Draws the card above an open chest GUI; called from `MixinGuiContainer` at `drawScreen` tail. */
@@ -41,6 +42,15 @@ object ChestLootHudElement : HudElement("chestloot", "ChestLoot", defaultVisible
         if (!visible || mc.currentScreen !is GuiChest) {
             return false
         }
-        return renderer.render(sr)
+        return safeRender(sr)
+    }
+
+    private fun safeRender(sr: ScaledResolution): Boolean {
+        return try {
+            renderer.render(sr)
+        } catch (t: Throwable) {
+            Oxygen.logger.error("[ChestLootHud] render failed", t)
+            false
+        }
     }
 }

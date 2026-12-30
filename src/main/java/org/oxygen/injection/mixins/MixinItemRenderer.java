@@ -1,5 +1,6 @@
 package org.oxygen.injection.mixins;
 
+import net.minecraft.item.ItemMap;
 import org.oxygen.Oxygen;
 import org.oxygen.module.modules.render.Animation;
 import org.spongepowered.asm.mixin.Final;
@@ -59,7 +60,7 @@ public class MixinItemRenderer {
 
         if (this.itemToRender != null)
         {
-            if (this.itemToRender.getItem() instanceof net.minecraft.item.ItemMap)
+            if (this.itemToRender.getItem() instanceof ItemMap)
             {
                 this.renderItemMap(abstractclientplayer, f2, f, f1);
             }
