@@ -176,7 +176,7 @@ class GlState private constructor(private val s: Snapshot) {
 
     companion object {
         private const val GL_FRAMEBUFFER_BINDING = 36006 // GL_FRAMEBUFFER_BINDING_EXT / GL30
-        private const val GL_RENDERBUFFER_BINDING = 34937 // GL_RENDERBUFFER_BINDING_EXT
+        private const val GL_RENDERBUFFER_BINDING = 36007 // 0x8CA7 GL_RENDERBUFFER_BINDING / GL_RENDERBUFFER_BINDING_EXT
 
         private val intBuf = BufferUtils.createIntBuffer(16)
         private val floatBuf = BufferUtils.createFloatBuffer(16)

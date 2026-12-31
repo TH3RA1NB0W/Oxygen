@@ -18,5 +18,6 @@ public abstract class MixinLoadController {
     )
     private void oxygen$loadingStage(LoaderState state, Object[] arguments, CallbackInfo ci) {
         SplashAnimation.loadingStage(state.name());
+        SplashAnimation.pump();
     }
 }

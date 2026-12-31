@@ -12,6 +12,7 @@ public abstract class MixinSplashRenderer {
 
     @Inject(method = "run", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;update()V"), remap = false)
     private void oxygen$frame(CallbackInfo ci) {
+        if (!SplashAnimation.useSplashThread()) return;
         SplashAnimation.draw();
     }
 

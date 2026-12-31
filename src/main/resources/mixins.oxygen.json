@@ -35,6 +35,7 @@
     "MixinMinecraftSplash",
     "MixinMovementInputFromOptions",
     "MixinPlayerControllerMP",
+    "MixinProgressBar",
     "MixinRenderEntityItem",
     "MixinRenderEntityShadow",
     "MixinRendererLivingEntity",

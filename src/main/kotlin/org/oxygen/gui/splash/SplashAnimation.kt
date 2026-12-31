@@ -4,6 +4,7 @@ import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.Display
 import org.lwjgl.opengl.GL11
 import org.lwjgl.opengl.GL12
+import org.lwjgl.opengl.GL30
 import java.awt.Color
 import java.awt.Font
 import java.awt.Graphics2D
@@ -69,11 +70,25 @@ object SplashAnimation {
     private var failed = false
     private var finished = false
     private var completing = false
+    @Volatile
+    private var mainThread: Thread? = null
+    private var lastPump = 0L
     private val STAGE = SplashStage()
     private val VIEWPORT: IntBuffer = BufferUtils.createIntBuffer(16)
 
+    private val lwjglShim: Boolean = try {
+        Class.forName("org.lwjgl.glfw.GLFW")
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
+    @JvmStatic
+    fun useSplashThread(): Boolean = !lwjglShim
+
     @JvmStatic
     fun prepare() {
+        mainThread = Thread.currentThread()
         if (initialized || failed || !Display.isCreated()) return
         try {
             initialize()
@@ -93,6 +108,37 @@ object SplashAnimation {
     @JvmStatic
     fun draw() {
         drawFrame()
+    }
+
+    @JvmStatic
+    fun pump() {
+        if (useSplashThread()) return
+        val main = mainThread ?: return
+        if (Thread.currentThread() !== main) return
+        if (finished || failed || !initialized || !Display.isCreated()) return
+        val now = System.nanoTime()
+        if (now - lastPump < 16_666_667L) return
+        lastPump = now
+        var prevFbo = 0
+        var fboSwitched = false
+        try {
+            prevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING)
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0)
+            fboSwitched = true
+        } catch (_: Throwable) {
+        }
+        try {
+            drawFrame()
+            Display.update()
+        } catch (_: Throwable) {
+        } finally {
+            if (fboSwitched) {
+                try {
+                    GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevFbo)
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     @JvmStatic

@@ -23,7 +23,7 @@ object OutlineRenderer {
     var activeColor: Int = -1
 
     private const val GL_FRAMEBUFFER_BINDING = 36006
-    private const val GL_RENDERBUFFER_BINDING = 34937
+    private const val GL_RENDERBUFFER_BINDING = 36007 // 0x8CA7 GL_RENDERBUFFER_BINDING
     private const val GL_STENCIL_ATTACHMENT = 36128
     private const val GL_DEPTH24_STENCIL8 = 35056
 
